@@ -15,7 +15,7 @@ export interface MouseControls {
 
 /** Wires the mouse to the canvas. Returns a function that removes the listeners. */
 export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls): () => void {
-  // The canvas is scaled up by a whole number; this maps a pointer back to the 640x360 screen.
+  // The canvas is stretched to the window, so the scale differs on each axis; this maps a pointer back to the 640x360 screen.
   const toScreen = (event: PointerEvent) => {
     const box = canvas.getBoundingClientRect();
     return {

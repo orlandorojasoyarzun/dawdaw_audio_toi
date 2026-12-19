@@ -108,20 +108,6 @@ export function App() {
     };
   }, []);
 
-  useEffect(() => {
-    const canvas = canvasRef.current!;
-
-    // Whole-number scaling only, so pixels stay square and crisp.
-    const fit = () => {
-      const scale = Math.max(1, Math.floor(Math.min(innerWidth / SCREEN_W, innerHeight / SCREEN_H)));
-      canvas.style.width = `${SCREEN_W * scale}px`;
-      canvas.style.height = `${SCREEN_H * scale}px`;
-    };
-    fit();
-    addEventListener("resize", fit);
-    return () => removeEventListener("resize", fit);
-  }, []);
-
   return (
     <main className="screen">
       <canvas ref={canvasRef} width={SCREEN_W} height={SCREEN_H} />
