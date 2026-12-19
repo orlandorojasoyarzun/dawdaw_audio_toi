@@ -14,8 +14,9 @@ struct Peaks
     std::vector<int> max;
 };
 
-/** Reads the whole file once, front to back. Call from a non-audio thread. */
-inline Peaks computePeaks (juce::AudioFormatReader& reader, int buckets)
+/** Reads the first `samples` of the file once, front to back. Call from a non-audio thread.
+    Pass the length the sampler actually keeps, so the summary matches what can be played. */
+inline Peaks computePeaks (juce::AudioFormatReader& reader, int buckets, juce::int64 samples)
 {
     constexpr int blockSize = 4096;
 
@@ -23,7 +24,7 @@ inline Peaks computePeaks (juce::AudioFormatReader& reader, int buckets)
     peaks.min.assign (static_cast<size_t> (buckets), 0);
     peaks.max.assign (static_cast<size_t> (buckets), 0);
 
-    const juce::int64 total = reader.lengthInSamples;
+    const juce::int64 total = std::min (samples, reader.lengthInSamples);
     if (total <= 0)
         return peaks;
 

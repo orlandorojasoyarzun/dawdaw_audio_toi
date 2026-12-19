@@ -207,7 +207,13 @@ int main()
             {
                 printLoadedSample (loaded);
                 printParams (sampler.parameters());
-                emit ("ok loaded " + loaded.name.toStdString());
+
+                std::ostringstream reply;
+                reply << "ok loaded " << loaded.name.toStdString();
+                if (loaded.fullSeconds > loaded.seconds)
+                    reply << " (cut: first " << std::fixed << std::setprecision (1) << loaded.seconds
+                          << " s of " << loaded.fullSeconds << " s)";
+                emit (reply.str());
             }
         }
         else if (command == "set")

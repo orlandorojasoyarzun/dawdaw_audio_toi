@@ -30,7 +30,8 @@ public:
     struct LoadedSample
     {
         juce::String name;
-        double seconds = 0.0;
+        double seconds = 0.0;     // the part kept in memory: the file, or its first maxSampleSeconds
+        double fullSeconds = 0.0; // the whole file; larger than `seconds` when the file was cut
         double sampleRate = 0.0;
         int channels = 0;
         Peaks peaks;
@@ -56,11 +57,16 @@ public:
         synth.clearSounds();
         synth.addSound (sound);
 
+        // Everything the UI is told is about the part that was kept (at most maxSampleSeconds),
+        // so that the waveform, the times and the 0..1 positions all mean the same stretch of audio.
+        const int keptSamples = sound->data.getNumSamples();
+
         loaded.name = file.getFileName();
-        loaded.seconds = static_cast<double> (reader->lengthInSamples) / reader->sampleRate;
+        loaded.seconds = static_cast<double> (keptSamples) / reader->sampleRate;
+        loaded.fullSeconds = static_cast<double> (reader->lengthInSamples) / reader->sampleRate;
         loaded.sampleRate = reader->sampleRate;
         loaded.channels = static_cast<int> (reader->numChannels);
-        loaded.peaks = computePeaks (*reader, peakBuckets);
+        loaded.peaks = computePeaks (*reader, peakBuckets, keptSamples);
         return {};
     }
 
