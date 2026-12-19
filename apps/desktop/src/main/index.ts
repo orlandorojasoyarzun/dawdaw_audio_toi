@@ -41,7 +41,13 @@ function createWindow(): void {
 }
 
 void app.whenReady().then(() => {
-  const engine = new EngineProcess(engineBinaryPath());
+  const toWindows = (channel: string, payload: unknown) => {
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send(channel, payload);
+  };
+  const engine = new EngineProcess(engineBinaryPath(), {
+    onSample: (sample) => toWindows("engine:sample", sample),
+    onPlayhead: (positions) => toWindows("engine:playhead", positions),
+  });
   engine.start();
   app.on("before-quit", () => engine.stop());
 

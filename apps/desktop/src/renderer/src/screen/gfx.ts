@@ -29,6 +29,15 @@ export class Framebuffer {
     this.rect(x + w - 1, y, 1, h, shade);
   }
 
+  /** Flips lightest<->darkest and light<->dark down one pixel column, so it shows over anything. */
+  invertColumn(x: number, y: number, h: number): void {
+    if (x < 0 || x >= SCREEN_W) return;
+    for (let yy = Math.max(0, y); yy < Math.min(SCREEN_H, y + h); yy++) {
+      const i = yy * SCREEN_W + x;
+      this.pixels[i] = 3 - this.pixels[i]!;
+    }
+  }
+
   /** Every other pixel, for grid lines. */
   dottedH(x: number, y: number, w: number, shade: Shade): void {
     for (let i = 0; i < w; i += 2) this.px(x + i, y, shade);
