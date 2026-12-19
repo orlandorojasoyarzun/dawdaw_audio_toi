@@ -4,7 +4,11 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include "Peaks.h"
+#include "SampleVoice.h"
+
 #include <memory>
+#include <vector>
 
 /** Plays one loaded sample on every key, pitched by the note, with several notes at once. */
 class Sampler : public juce::AudioIODeviceCallback
@@ -14,12 +18,24 @@ public:
     {
         formats.registerBasicFormats();
         for (int i = 0; i < numVoices; ++i)
-            synth.addVoice (new juce::SamplerVoice());
+            synth.addVoice (new SampleVoice());
     }
 
+    /** What the UI needs to show a loaded sample. */
+    struct LoadedSample
+    {
+        juce::String name;
+        double seconds = 0.0;
+        double sampleRate = 0.0;
+        int channels = 0;
+        Peaks peaks;
+    };
+
+    static constexpr int peakBuckets = 1248; // twice the 624 columns the UI draws
+
     /** Loads an audio file. Returns an error message, or an empty string on success.
-        On success `description` says what was loaded. Call from the command thread, not the audio thread. */
-    juce::String load (const juce::File& file, juce::String& description)
+        On success `loaded` describes it. Call from the command thread, not the audio thread. */
+    juce::String load (const juce::File& file, LoadedSample& loaded)
     {
         if (! file.existsAsFile())
             return "file not found: " + file.getFullPathName();
@@ -28,20 +44,17 @@ public:
         if (reader == nullptr)
             return "cannot read as audio: " + file.getFullPathName();
 
-        juce::BigInteger allKeys;
-        allKeys.setRange (0, 128, true);
-
         // Root note 60: pressing middle C plays the sample at its original pitch.
         // The sound is copied into memory here, so the reader can be discarded.
-        auto* sound = new juce::SamplerSound (file.getFileNameWithoutExtension(), *reader, allKeys,
-                                              rootNote, attackSeconds, releaseSeconds, maxSampleSeconds);
+        auto* sound = new SampleSound (*reader, rootNote, maxSampleSeconds);
         synth.clearSounds();
         synth.addSound (sound);
 
-        description = file.getFileName() + ", "
-                    + juce::String (static_cast<double> (reader->lengthInSamples) / reader->sampleRate, 2) + " s, "
-                    + juce::String (reader->sampleRate, 0) + " Hz, "
-                    + juce::String (static_cast<int> (reader->numChannels)) + " ch";
+        loaded.name = file.getFileName();
+        loaded.seconds = static_cast<double> (reader->lengthInSamples) / reader->sampleRate;
+        loaded.sampleRate = reader->sampleRate;
+        loaded.channels = static_cast<int> (reader->numChannels);
+        loaded.peaks = computePeaks (*reader, peakBuckets);
         return {};
     }
 
@@ -59,6 +72,18 @@ public:
     void allNotesOff()
     {
         enqueue (juce::MidiMessage::allNotesOff (1));
+    }
+
+    /** One entry (0..1, how far through the file) for every voice that is sounding right now.
+        Safe to call from any thread; meant for the UI, not the audio thread. */
+    std::vector<float> playbackPositions() const
+    {
+        std::vector<float> positions;
+        for (int i = 0; i < synth.getNumVoices(); ++i)
+            if (auto* voice = dynamic_cast<SampleVoice*> (synth.getVoice (i)))
+                if (const float p = voice->playbackPosition(); p >= 0.0f)
+                    positions.push_back (p);
+        return positions;
     }
 
     void audioDeviceAboutToStart (juce::AudioIODevice* device) override
@@ -103,8 +128,6 @@ private:
 
     static constexpr int numVoices = 16;
     static constexpr int rootNote = 60;
-    static constexpr double attackSeconds = 0.002;
-    static constexpr double releaseSeconds = 0.08;   // long enough to avoid a click on note-off
     static constexpr double maxSampleSeconds = 60.0;
     static constexpr float masterGain = 0.4f;        // headroom for several voices; will become a parameter
 

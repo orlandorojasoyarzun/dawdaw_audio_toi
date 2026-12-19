@@ -2,7 +2,9 @@
 
 #include "Sampler.h"
 
+#include <iomanip>
 #include <iostream>
+#include <mutex>
 #include <sstream>
 #include <string>
 
@@ -10,6 +12,16 @@ namespace te = tracktion::engine;
 
 namespace
 {
+// Two threads print (the command loop and the playhead reporter), so every line goes through here.
+// One lock per line keeps lines from interleaving.
+std::mutex outputMutex;
+
+void emit (const std::string& text)
+{
+    const std::lock_guard<std::mutex> lock (outputMutex);
+    std::cout << text << '\n' << std::flush;
+}
+
 // One line: the buffer we chose and the total output latency the driver reports.
 // On CoreAudio the reported latency follows 2 * buffer + a fixed part, so it already
 // includes the buffer; the two numbers must not be added together.
@@ -31,9 +43,11 @@ std::string latencySummary (juce::AudioIODevice& device)
 
 void printDeviceInfo (juce::AudioIODevice& device)
 {
-    std::cout << "device " << device.getName() << " (" << device.getTypeName() << ")\n"
-              << "rate " << device.getCurrentSampleRate() << " Hz\n"
-              << "latency " << latencySummary (device) << "\n";
+    std::ostringstream out;
+    out << "device " << device.getName() << " (" << device.getTypeName() << ")\n"
+        << "rate " << device.getCurrentSampleRate() << " Hz\n"
+        << "latency " << latencySummary (device);
+    emit (out.str());
 }
 
 // Returns an error message, or an empty string on success.
@@ -44,6 +58,25 @@ juce::String setBufferSize (juce::AudioDeviceManager& audioDevices, int samples)
     return audioDevices.setAudioDeviceSetup (setup, true);
 }
 
+// Event lines the UI listens for, printed after a successful load:
+//   sample <seconds> <sample rate> <channels> <file name, may contain spaces>
+//   peaks <N> <N lowest values> <N highest values>      (each -127..127)
+void printLoadedSample (const Sampler::LoadedSample& loaded)
+{
+    std::ostringstream info;
+    info << "sample " << std::fixed << std::setprecision (3) << loaded.seconds << ' '
+         << std::setprecision (0) << loaded.sampleRate << ' ' << loaded.channels << ' '
+         << loaded.name << '\n';
+
+    info << "peaks " << loaded.peaks.min.size();
+    for (const int v : loaded.peaks.min)
+        info << ' ' << v;
+    for (const int v : loaded.peaks.max)
+        info << ' ' << v;
+
+    emit (info.str());
+}
+
 // Reads an optional integer argument, e.g. the "60" in "noteOn 60". Keeps `value` if absent.
 bool readOptionalInt (std::istringstream& in, int& value)
 {
@@ -52,6 +85,46 @@ bool readOptionalInt (std::istringstream& in, int& value)
         return true;
     return static_cast<bool> (in >> value);
 }
+
+// Tells the UI where each sounding note is in the sample, about 50 times a second:
+//   playhead <count> <position 0..1 for each sounding voice>
+// One extra line with count 0 is sent when the last voice stops, so the UI can clear its cursors.
+class PlayheadReporter : public juce::Thread
+{
+public:
+    explicit PlayheadReporter (const Sampler& samplerToWatch)
+        : juce::Thread ("playhead"), sampler (samplerToWatch)
+    {
+        startThread();
+    }
+
+    ~PlayheadReporter() override { stopThread (1000); }
+
+    void run() override
+    {
+        bool wasSounding = false;
+
+        while (! threadShouldExit())
+        {
+            const auto positions = sampler.playbackPositions();
+
+            if (! positions.empty() || wasSounding)
+            {
+                std::ostringstream line;
+                line << "playhead " << positions.size() << std::fixed << std::setprecision (4);
+                for (const float p : positions)
+                    line << ' ' << p;
+                emit (line.str());
+            }
+
+            wasSounding = ! positions.empty();
+            wait (20);
+        }
+    }
+
+private:
+    const Sampler& sampler;
+};
 } // namespace
 
 // Commands arrive as one text line each on stdin:
@@ -78,7 +151,9 @@ int main()
     audioDevices.addAudioCallback (&sampler);
 
     printDeviceInfo (*audioDevices.getCurrentAudioDevice());
-    std::cout << "ready\n" << std::flush;
+    emit ("ready");
+
+    PlayheadReporter playheads (sampler);
 
     std::string line;
     while (std::getline (std::cin, line)) // returns false when stdin closes
@@ -95,11 +170,16 @@ int main()
             std::string path;
             std::getline (in >> std::ws, path); // the rest of the line, spaces included
 
-            juce::String description;
-            if (const auto error = sampler.load (juce::File (path), description); error.isNotEmpty())
-                std::cout << "error " << error << "\n";
+            Sampler::LoadedSample loaded;
+            if (const auto error = sampler.load (juce::File (path), loaded); error.isNotEmpty())
+            {
+                emit ("error " + error.toStdString());
+            }
             else
-                std::cout << "ok loaded " << description << "\n";
+            {
+                printLoadedSample (loaded);
+                emit ("ok loaded " + loaded.name.toStdString());
+            }
         }
         else if (command == "noteOn")
         {
@@ -107,12 +187,12 @@ int main()
             int velocity = 100;
             if (! readOptionalInt (in, note) || ! readOptionalInt (in, velocity))
             {
-                std::cout << "error noteOn expects numbers\n";
+                emit ("error noteOn expects numbers");
             }
             else
             {
                 sampler.noteOn (juce::jlimit (0, 127, note), juce::jlimit (1, 127, velocity));
-                std::cout << "ok\n";
+                emit ("ok");
             }
         }
         else if (command == "noteOff")
@@ -120,7 +200,7 @@ int main()
             int note = -1;
             if (! readOptionalInt (in, note))
             {
-                std::cout << "error noteOff expects a number\n";
+                emit ("error noteOff expects a number");
             }
             else
             {
@@ -128,7 +208,7 @@ int main()
                     sampler.allNotesOff();
                 else
                     sampler.noteOff (juce::jlimit (0, 127, note));
-                std::cout << "ok\n";
+                emit ("ok");
             }
         }
         else if (command == "buffer")
@@ -137,29 +217,21 @@ int main()
             in >> samples;
 
             if (samples < 32 || samples > 4096)
-            {
-                std::cout << "error buffer must be between 32 and 4096 samples\n";
-            }
+                emit ("error buffer must be between 32 and 4096 samples");
             else if (const auto error = setBufferSize (audioDevices, samples); error.isNotEmpty())
-            {
-                std::cout << "error " << error << "\n";
-            }
+                emit ("error " + error.toStdString());
             else
-            {
-                std::cout << "ok " << latencySummary (*audioDevices.getCurrentAudioDevice()) << "\n";
-            }
+                emit ("ok " + latencySummary (*audioDevices.getCurrentAudioDevice()));
         }
         else if (command == "quit")
         {
-            std::cout << "ok\n";
+            emit ("ok");
             break;
         }
         else
         {
-            std::cout << "error unknown command: " << command << "\n";
+            emit ("error unknown command: " + command);
         }
-
-        std::cout << std::flush;
     }
 
     sampler.allNotesOff();
