@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 
 import type { LoadedSample, SamplerParams } from "../../shared/sample.ts";
 import { installKeyboard } from "./keyboard.ts";
+import { installMouse } from "./mouse.ts";
 import { DEFAULT_PARAMS, PARAM_TABS, stepCommand } from "./parameters.ts";
 import { Framebuffer } from "./screen/gfx.ts";
 import { drawSampleEditor } from "./screen/sampleEditor.ts";
@@ -57,26 +58,44 @@ export function App() {
       redraw();
     });
 
+    // What the keyboard and the mouse can both do. Every change to a parameter goes to the engine,
+    // which answers with the value it really applied (clamped), and that redraws the screen.
+    const selectTab = (index: number) => {
+      tab = index;
+      redraw();
+    };
+    const togglePlay = () => {
+      if (!sample) return;
+      if (latched || playheads.length > 0) {
+        latched = false;
+        engine.send("noteOff"); // no note number: releases everything, piano keys included
+      } else {
+        latched = true;
+        engine.send("noteOn 60"); // middle C plays the file at its original pitch
+      }
+    };
+
     const stopKeyboard = installKeyboard(engine, {
-      selectTab(step) {
-        tab = (tab + step + PARAM_TABS.length) % PARAM_TABS.length;
-        redraw();
-      },
+      selectTab: (step) => selectTab((tab + step + PARAM_TABS.length) % PARAM_TABS.length),
       adjust(direction, coarse) {
         // Positions are fractions of a file, so they mean nothing until one is loaded.
         if (!sample) return;
-        // The engine answers with the value it really applied (clamped), and that redraws the screen.
         engine.send(stepCommand(PARAM_TABS[tab]!, params, direction, coarse));
       },
-      togglePlay() {
+      togglePlay,
+    });
+
+    const stopMouse = installMouse(canvas, {
+      view: () => ({ sample, params, playheads, tab }),
+      selectTab,
+      toggleLoop() {
         if (!sample) return;
-        if (latched || playheads.length > 0) {
-          latched = false;
-          engine.send("noteOff"); // no note number: releases everything, piano keys included
-        } else {
-          latched = true;
-          engine.send("noteOn 60"); // middle C plays the file at its original pitch
-        }
+        engine.send(stepCommand(PARAM_TABS.find((t) => t.kind === "switch")!, params, 1, false));
+      },
+      togglePlay,
+      setPosition(index, fraction) {
+        if (!sample) return;
+        engine.send(`set ${PARAM_TABS[index]!.engineName} ${fraction.toFixed(4)}`);
       },
     });
 
@@ -85,6 +104,7 @@ export function App() {
       stopParams();
       stopPlayhead();
       stopKeyboard();
+      stopMouse();
     };
   }, []);
 

@@ -1,10 +1,24 @@
-import type { LoadedSample, SamplerParams } from "../../../shared/sample.ts";
-import { effectiveLoop, PARAM_TABS, type ParamTab } from "../parameters.ts";
+import type { LoadedSample } from "../../../shared/sample.ts";
+import { PARAM_TABS } from "../parameters.ts";
 import type { Framebuffer } from "./gfx.ts";
+import {
+  type EditorView,
+  MAIN,
+  markerRank,
+  OVERVIEW,
+  STATUS_ROW,
+  TAB_ROW,
+  TRANSPORT_COL,
+  WAVE_W,
+  WAVE_X,
+  markerX,
+  tabLabel,
+  tabSpans,
+  visibleMarkers,
+} from "./layout.ts";
 import { CELL_H, CELL_W, COLS, GRID, INK, PAPER, SCREEN_W } from "./theme.ts";
 
-const WAVE_X = CELL_W;
-const WAVE_W = SCREEN_W - 2 * CELL_W;
+export type { EditorView };
 
 /** Draws the waveform summary as one vertical bar per pixel column, spanning lowest to highest. */
 function drawWave(fb: Framebuffer, sample: LoadedSample, y: number, h: number): void {
@@ -38,44 +52,17 @@ function centered(fb: Framebuffer, row: number, str: string): void {
 /** One cursor per sounding note. `positions` are 0..1 through the sample. */
 function drawPlayheads(fb: Framebuffer, positions: readonly number[], y: number, h: number): void {
   for (const position of positions) {
-    const x = WAVE_X + Math.round(Math.min(1, Math.max(0, position)) * (WAVE_W - 1));
-    fb.invertColumn(x, y, h);
+    fb.invertColumn(markerX(position), y, h);
   }
 }
 
-/** Everything the editor screen shows. The drawing code reads it and keeps nothing between frames. */
-export interface EditorView {
-  sample: LoadedSample | null;
-  params: SamplerParams;
-  /** Where each sounding note is in the sample, 0..1. */
-  playheads: readonly number[];
-  /** Index into PARAM_TABS of the selected button. */
-  tab: number;
-}
-
-function markerX(fraction: number): number {
-  return WAVE_X + Math.round(Math.min(1, Math.max(0, fraction)) * (WAVE_W - 1));
-}
-
-// The four positions that can be dragged, and the letter on each one's flag. Brackets point
-// inward, so the loop reads as the region between them.
-const MARKERS = [
-  { tab: 0, flag: "S", at: (p: SamplerParams) => p.start },
-  { tab: 1, flag: "[", at: (p: SamplerParams) => effectiveLoop(p).from },
-  { tab: 2, flag: "]", at: (p: SamplerParams) => effectiveLoop(p).to },
-  { tab: 3, flag: "E", at: (p: SamplerParams) => p.end },
-] as const;
-
 /** Dotted lines over the waveform at start/end/loop points. The selected one is wider and has a solid flag. */
 function drawMarkers(fb: Framebuffer, view: EditorView, y: number, h: number, flags: boolean): void {
-  const loopVisible = view.params.loop || view.tab === 1 || view.tab === 2;
-  const shown = MARKERS.filter((m) => m.tab < 1 || m.tab > 2 || loopVisible);
-
-  // Flags are drawn in this order, so the last one wins where two share a spot. With the loop
-  // points untouched they sit exactly on S and E; S and E must stay visible, and the selected
-  // marker must never be hidden.
-  const rank = (tab: number) => (tab === view.tab ? 2 : tab === 0 || tab === 3 ? 1 : 0);
-  const ordered = [...shown].sort((a, b) => rank(a.tab) - rank(b.tab));
+  // Flags are drawn in rank order, so the last one wins where two share a spot: S and E stay
+  // visible over the loop points, and the selected marker is never hidden.
+  const ordered = visibleMarkers(view).sort(
+    (a, b) => markerRank(a.tab, view.tab) - markerRank(b.tab, view.tab),
+  );
 
   // Inverting a column twice puts it back, so two markers on one column would erase each other.
   const inverted = new Set<number>();
@@ -87,7 +74,7 @@ function drawMarkers(fb: Framebuffer, view: EditorView, y: number, h: number, fl
 
   for (const marker of ordered) {
     const selected = marker.tab === view.tab;
-    const x = markerX(marker.at(view.params));
+    const x = marker.x;
     invert(x);
     if (selected) invert(x + 1);
 
@@ -97,10 +84,6 @@ function drawMarkers(fb: Framebuffer, view: EditorView, y: number, h: number, fl
       else fb.text(col, 2, marker.flag, INK, GRID);
     }
   }
-}
-
-function tabLabel(tab: ParamTab, params: SamplerParams): string {
-  return tab.kind === "switch" ? `LOOP:${params.loop ? "ON" : "--"}` : tab.label;
 }
 
 /** The line under the tab bar: the selected parameter in full. */
@@ -145,8 +128,7 @@ export function drawSampleEditor(fb: Framebuffer, view: EditorView): void {
   }
 
   // Rows 2-19: main waveform
-  const waveY = 2 * CELL_H;
-  const waveH = 18 * CELL_H;
+  const { y: waveY, h: waveH } = MAIN;
   for (let col = 1; col < COLS - 8; col += 10) fb.dottedV(col * CELL_W, waveY + 1, waveH - 2, GRID);
   if (sample) {
     drawWave(fb, sample, waveY, waveH);
@@ -162,13 +144,10 @@ export function drawSampleEditor(fb: Framebuffer, view: EditorView): void {
   fb.frame(0, waveY, SCREEN_W, waveH, INK);
 
   // Row 20: parameter tabs, the selected one inverted. A gap separates the positions from the rest.
-  let col = 1;
-  for (const [i, tab] of PARAM_TABS.entries()) {
-    const label = tabLabel(tab, params);
-    const selected = i === view.tab;
-    fb.text(col, 20, `[${label}]`, selected ? PAPER : INK, selected ? INK : undefined);
-    col += label.length + 3;
-    if (i === 3) col += 2;
+  for (const span of tabSpans()) {
+    const label = tabLabel(PARAM_TABS[span.tab]!, params);
+    const selected = span.tab === view.tab;
+    fb.text(span.col, TAB_ROW, `[${label}]`, selected ? PAPER : INK, selected ? INK : undefined);
   }
 
   // Row 21: readout and key hints
@@ -177,8 +156,7 @@ export function drawSampleEditor(fb: Framebuffer, view: EditorView): void {
   fb.text(COLS - hint.length - 1, 21, hint, INK);
 
   // Rows 22-28: whole-sample overview
-  const ovY = 22 * CELL_H;
-  const ovH = 7 * CELL_H;
+  const { y: ovY, h: ovH } = OVERVIEW;
   if (sample) {
     drawWave(fb, sample, ovY, ovH);
     drawMarkers(fb, view, ovY + 1, ovH - 2, false);
@@ -189,6 +167,9 @@ export function drawSampleEditor(fb: Framebuffer, view: EditorView): void {
   // Row 29: status bar
   // Only PLAY/STOP is real so far; the tempo and the output figures are still placeholders.
   const transport = playheads.length > 0 ? "PLAY" : "STOP";
-  fb.text(0, 29, ` 124 BPM | ${transport} | KBD PIANO OCT 4 | OUT 44.1K/512 = 11.6MS`.padEnd(COLS), PAPER, INK);
-  fb.text(COLS - 7, 29, "DAWDAW ", PAPER, INK);
+  const status = ` 124 BPM | ${transport} | KBD PIANO OCT 4 | OUT 44.1K/512 = 11.6MS`;
+  fb.text(0, STATUS_ROW, status.padEnd(COLS), PAPER, INK);
+  fb.text(COLS - 7, STATUS_ROW, "DAWDAW ", PAPER, INK);
+  // PLAY/STOP is a button: underline it, so it reads as clickable.
+  fb.rect(TRANSPORT_COL * CELL_W, (STATUS_ROW + 1) * CELL_H - 2, 4 * CELL_W, 1, PAPER);
 }
