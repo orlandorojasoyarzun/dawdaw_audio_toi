@@ -1,0 +1,86 @@
+#pragma once
+
+#include <juce_core/juce_core.h>
+
+#include <algorithm>
+#include <atomic>
+#include <string>
+
+/** The knobs of the sampler. The command thread writes them, the audio thread reads them,
+    so every value is an atomic: no locks, and a change is heard on the next audio block. */
+struct SampleParams
+{
+    // Positions are fractions of the whole file, 0..1, so they do not depend on its length.
+    std::atomic<float> start { 0.0f };     // where a note begins
+    std::atomic<float> end { 1.0f };       // where it stops, when not looping
+    std::atomic<float> loopStart { 0.0f }; // when looping, the part that repeats
+    std::atomic<float> loopEnd { 1.0f };
+    std::atomic<bool> loop { false };
+    std::atomic<float> tune { 0.0f };      // semitones, fractions allowed (0.5 = 50 cents)
+    std::atomic<float> gainDb { 0.0f };
+
+    // Two points can never touch: a region of zero length would stop the loop or the note.
+    static constexpr float minRegion = 0.0005f;
+    static constexpr float maxTune = 48.0f;
+    static constexpr float minGainDb = -60.0f;
+    static constexpr float maxGainDb = 12.0f;
+
+    /** Sets one parameter by name. Returns an error message, or an empty string on success.
+        `applied` is the value actually stored: out-of-range values are clamped, not rejected.
+        Only the command thread calls this, so reading a value back here cannot race with a write. */
+    juce::String set (const std::string& name, double value, double& applied)
+    {
+        const auto v = static_cast<float> (value);
+
+        if (name == "start")          return store (start, juce::jlimit (0.0f, end.load() - minRegion, v), applied);
+        if (name == "end")            return store (end, juce::jlimit (start.load() + minRegion, 1.0f, v), applied);
+        if (name == "loopStart")      return store (loopStart, juce::jlimit (0.0f, loopEnd.load() - minRegion, v), applied);
+        if (name == "loopEnd")        return store (loopEnd, juce::jlimit (loopStart.load() + minRegion, 1.0f, v), applied);
+        if (name == "tune")           return store (tune, juce::jlimit (-maxTune, maxTune, v), applied);
+        if (name == "gain")           return store (gainDb, juce::jlimit (minGainDb, maxGainDb, v), applied);
+
+        if (name == "loop")
+        {
+            loop.store (v != 0.0f);
+            applied = v != 0.0f ? 1.0 : 0.0;
+            return {};
+        }
+
+        return "unknown parameter: " + juce::String (name);
+    }
+
+    /** The part that repeats when looping: the loop points, cut down to fit between start and end.
+        With the loop points untouched (the whole file) it is simply start..end. If the loop points
+        lie outside start..end, so that nothing is left, it falls back to start..end too.
+        The UI mirrors this rule in parameters.ts (effectiveLoop); change both together. */
+    void effectiveLoop (float& from, float& to) const
+    {
+        from = std::max (loopStart.load(), start.load());
+        to = std::min (loopEnd.load(), end.load());
+
+        if (to - from < minRegion)
+        {
+            from = start.load();
+            to = end.load();
+        }
+    }
+
+    /** A new file has new positions; tune, gain and the loop switch stay as the user left them. */
+    void resetRegion()
+    {
+        start.store (0.0f);
+        end.store (1.0f);
+        loopStart.store (0.0f);
+        loopEnd.store (1.0f);
+    }
+
+private:
+    static juce::String store (std::atomic<float>& target, float value, double& applied)
+    {
+        target.store (value);
+        applied = value;
+        return {};
+    }
+};
+
+static_assert (std::atomic<float>::is_always_lock_free, "the audio thread must never wait on a lock");

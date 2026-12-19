@@ -5,6 +5,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include "Peaks.h"
+#include "SampleParams.h"
 #include "SampleVoice.h"
 
 #include <memory>
@@ -18,8 +19,12 @@ public:
     {
         formats.registerBasicFormats();
         for (int i = 0; i < numVoices; ++i)
-            synth.addVoice (new SampleVoice());
+            synth.addVoice (new SampleVoice (params));
     }
+
+    /** The sampler's knobs. Change them from the command thread; the voices follow. */
+    SampleParams& parameters() { return params; }
+    const SampleParams& parameters() const { return params; }
 
     /** What the UI needs to show a loaded sample. */
     struct LoadedSample
@@ -47,6 +52,7 @@ public:
         // Root note 60: pressing middle C plays the sample at its original pitch.
         // The sound is copied into memory here, so the reader can be discarded.
         auto* sound = new SampleSound (*reader, rootNote, maxSampleSeconds);
+        params.resetRegion(); // start/end/loop points of the previous file mean nothing here
         synth.clearSounds();
         synth.addSound (sound);
 
@@ -131,6 +137,7 @@ private:
     static constexpr double maxSampleSeconds = 60.0;
     static constexpr float masterGain = 0.4f;        // headroom for several voices; will become a parameter
 
+    SampleParams params; // declared before the synth: the voices keep a reference to it
     juce::AudioFormatManager formats;
     juce::Synthesiser synth;
     juce::MidiMessageCollector midi;

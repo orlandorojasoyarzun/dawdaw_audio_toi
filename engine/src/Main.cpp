@@ -3,6 +3,7 @@
 #include "Sampler.h"
 
 #include <iomanip>
+#include <atomic>
 #include <iostream>
 #include <mutex>
 #include <sstream>
@@ -77,6 +78,19 @@ void printLoadedSample (const Sampler::LoadedSample& loaded)
     emit (info.str());
 }
 
+// The current knob values, sent after every change and after every load so the UI can show them:
+//   params <start> <end> <loopStart> <loopEnd> <loop 0|1> <tune in semitones> <gain in dB>
+void printParams (const SampleParams& params)
+{
+    std::ostringstream out;
+    out << "params " << std::fixed << std::setprecision (4)
+        << params.start.load() << ' ' << params.end.load() << ' '
+        << params.loopStart.load() << ' ' << params.loopEnd.load() << ' '
+        << (params.loop.load() ? 1 : 0) << ' '
+        << std::setprecision (2) << params.tune.load() << ' ' << params.gainDb.load();
+    emit (out.str());
+}
+
 // Reads an optional integer argument, e.g. the "60" in "noteOn 60". Keeps `value` if absent.
 bool readOptionalInt (std::istringstream& in, int& value)
 {
@@ -89,6 +103,7 @@ bool readOptionalInt (std::istringstream& in, int& value)
 // Tells the UI where each sounding note is in the sample, about 50 times a second:
 //   playhead <count> <position 0..1 for each sounding voice>
 // One extra line with count 0 is sent when the last voice stops, so the UI can clear its cursors.
+// Off until asked with "playhead on": 50 lines a second would bury the prompt of anyone typing by hand.
 class PlayheadReporter : public juce::Thread
 {
 public:
@@ -100,12 +115,21 @@ public:
 
     ~PlayheadReporter() override { stopThread (1000); }
 
+    void setEnabled (bool shouldReport) { enabled.store (shouldReport); }
+
     void run() override
     {
         bool wasSounding = false;
 
         while (! threadShouldExit())
         {
+            if (! enabled.load())
+            {
+                wasSounding = false;
+                wait (20);
+                continue;
+            }
+
             const auto positions = sampler.playbackPositions();
 
             if (! positions.empty() || wasSounding)
@@ -124,12 +148,16 @@ public:
 
 private:
     const Sampler& sampler;
+    std::atomic<bool> enabled { false };
 };
 } // namespace
 
 // Commands arrive as one text line each on stdin:
 //   load <path to an audio file>
+//   set <start|end|loopStart|loopEnd|tune|gain|loop> <number>
+//        positions are 0..1 of the file, tune is in semitones, gain in dB, loop is 0 or 1
 //   noteOn <note 0-127> [velocity 1-127]      noteOff [note]   (no note = release everything)
+//   playhead <on|off>                         where each note is in the sample, ~50 lines/s (off by default)
 //   buffer <samples>                          quit
 // Every command is answered with one line on stdout: "ok ..." or "error <reason>".
 int main()
@@ -178,7 +206,30 @@ int main()
             else
             {
                 printLoadedSample (loaded);
+                printParams (sampler.parameters());
                 emit ("ok loaded " + loaded.name.toStdString());
+            }
+        }
+        else if (command == "set")
+        {
+            std::string name;
+            double value = 0.0;
+            double applied = 0.0;
+
+            if (! (in >> name >> value))
+            {
+                emit ("error set expects a name and a number");
+            }
+            else if (const auto error = sampler.parameters().set (name, value, applied); error.isNotEmpty())
+            {
+                emit ("error " + error.toStdString());
+            }
+            else
+            {
+                printParams (sampler.parameters());
+                std::ostringstream reply;
+                reply << "ok " << name << ' ' << applied; // the value after clamping, not the one asked for
+                emit (reply.str());
             }
         }
         else if (command == "noteOn")
@@ -209,6 +260,21 @@ int main()
                 else
                     sampler.noteOff (juce::jlimit (0, 127, note));
                 emit ("ok");
+            }
+        }
+        else if (command == "playhead")
+        {
+            std::string state;
+            in >> state;
+
+            if (state != "on" && state != "off")
+            {
+                emit ("error playhead expects on or off");
+            }
+            else
+            {
+                playheads.setEnabled (state == "on");
+                emit ("ok playhead " + state);
             }
         }
         else if (command == "buffer")

@@ -3,6 +3,8 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include "SampleParams.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -33,6 +35,8 @@ public:
 class SampleVoice : public juce::SynthesiserVoice
 {
 public:
+    explicit SampleVoice (const SampleParams& paramsToUse) : params (paramsToUse) {}
+
     bool canPlaySound (juce::SynthesiserSound* sound) override
     {
         return dynamic_cast<SampleSound*> (sound) != nullptr;
@@ -42,16 +46,15 @@ public:
     {
         auto* sample = static_cast<SampleSound*> (sound);
 
-        // How many source samples to advance per output sample: one octave up = twice as fast.
-        pitchRatio = std::pow (2.0, (midiNote - sample->rootNote) / 12.0)
-                   * sample->sourceSampleRate / getSampleRate();
-        sourcePosition = 0.0;
-        gain = velocity;
+        // Kept so the pitch can be recomputed every block: turning the tune knob is heard at once.
+        semitonesFromRoot = midiNote - sample->rootNote;
+        sourcePosition = params.start.load() * sample->data.getNumSamples();
+        noteVelocity = velocity;
 
         adsr.setSampleRate (getSampleRate());
         adsr.setParameters ({ attackSeconds, 0.0f, 1.0f, releaseSeconds });
         adsr.noteOn();
-        position.store (0.0f);
+        position.store (static_cast<float> (params.start.load()));
     }
 
     void stopNote (float, bool allowTailOff) override
@@ -79,6 +82,21 @@ public:
             return;
         }
 
+        // The knobs are read once per block, not per sample: cheap, and still heard within a few ms.
+        const double endFrame = params.end.load() * static_cast<double> (length);
+        float loopFrom = 0.0f;
+        float loopTo = 1.0f;
+        params.effectiveLoop (loopFrom, loopTo); // inside start..end, so the loop never runs past either
+        const double loopStartFrame = loopFrom * static_cast<double> (length);
+        const double loopEndFrame = loopTo * static_cast<double> (length);
+        const bool looping = params.loop.load();
+        const double stopFrame = looping ? loopEndFrame : endFrame;
+
+        // How many source samples to advance per output sample: one octave up = twice as fast.
+        const double pitchRatio = std::pow (2.0, (semitonesFromRoot + params.tune.load()) / 12.0)
+                                * sample->sourceSampleRate / getSampleRate();
+        const float blockGain = noteVelocity * juce::Decibels::decibelsToGain (params.gainDb.load());
+
         const float* left = sample->data.getReadPointer (0);
         const float* right = sample->data.getNumChannels() > 1 ? sample->data.getReadPointer (1) : left;
         float* outLeft = output.getWritePointer (0, startSample);
@@ -87,17 +105,31 @@ public:
         for (int i = 0; i < numSamples; ++i)
         {
             // Linear interpolation between the two nearest source samples.
-            const int index = static_cast<int> (sourcePosition);
+            const int index = std::min (static_cast<int> (sourcePosition), length - 1); // never read past the end
             const int next = std::min (index + 1, length - 1);
             const float fraction = static_cast<float> (sourcePosition - index);
-            const float level = adsr.getNextSample() * gain;
+            const float level = adsr.getNextSample() * blockGain;
 
             outLeft[i] += (left[index] + (left[next] - left[index]) * fraction) * level;
             if (outRight != nullptr)
                 outRight[i] += (right[index] + (right[next] - right[index]) * fraction) * level;
 
             sourcePosition += pitchRatio;
-            if (sourcePosition >= length || ! adsr.isActive())
+
+            if (sourcePosition >= stopFrame)
+            {
+                if (! looping)
+                {
+                    finish();
+                    return;
+                }
+
+                // Back into the loop region, keeping the part that went past its end.
+                const double loopLength = loopEndFrame - loopStartFrame;
+                sourcePosition = loopStartFrame + std::fmod (sourcePosition - loopStartFrame, loopLength);
+            }
+
+            if (! adsr.isActive())
             {
                 finish();
                 return;
@@ -106,6 +138,8 @@ public:
 
         position.store (static_cast<float> (sourcePosition / length));
     }
+
+    // The loop region has a positive length: SampleParams keeps start < end and loopStart < loopEnd.
 
     /** How far through the file this voice is, 0..1, or -1 when it is not playing.
         Safe to read from any thread. */
@@ -122,9 +156,10 @@ private:
     static constexpr float attackSeconds = 0.002f;
     static constexpr float releaseSeconds = 0.08f; // long enough to avoid a click on note-off
 
+    const SampleParams& params;
     juce::ADSR adsr;
     double sourcePosition = 0.0;
-    double pitchRatio = 1.0;
-    float gain = 1.0f;
+    int semitonesFromRoot = 0;
+    float noteVelocity = 1.0f;
     std::atomic<float> position { -1.0f };
 };
