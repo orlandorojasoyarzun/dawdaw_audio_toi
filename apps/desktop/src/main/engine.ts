@@ -1,15 +1,19 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 
-import type { LoadedSample } from "../shared/sample";
+import type { LoadedSample, SamplerParams } from "../shared/sample";
 
 // The only commands the renderer is allowed to forward to the engine.
 // "load" is deliberately missing: only the main process may tell the engine which file to read.
-const ALLOWED_COMMAND = /^(noteOn \d{1,3}( \d{1,3})?|noteOff( \d{1,3})?|buffer \d{2,4})$/;
+// "set" takes a plain decimal number; the engine clamps it to the parameter's range.
+const ALLOWED_COMMAND =
+  /^(noteOn \d{1,3}( \d{1,3})?|noteOff( \d{1,3})?|buffer \d{2,4}|set (start|end|loopStart|loopEnd|tune|gain) -?\d{1,3}(\.\d{1,4})?|set loop [01])$/;
 
 /** What the engine reports on its own, without being asked. */
 export interface EngineHandlers {
   onSample(sample: LoadedSample): void;
+  /** The knob values, after every change and after every load. */
+  onParams(params: SamplerParams): void;
   /** Where each sounding note is in the sample, 0..1. Empty when nothing is sounding. */
   onPlayhead(positions: number[]): void;
 }
@@ -41,9 +45,14 @@ export class EngineProcess {
       if (line !== "ready") return;
 
       this.ready = true;
+      // The engine stays quiet about playheads until a UI asks for them.
+      this.write("playhead on");
       // Development knob for latency tests: DAWDAW_BUFFER=128 pnpm dev
       const buffer = process.env["DAWDAW_BUFFER"];
       if (buffer) this.send(`buffer ${buffer}`);
+      // Same idea: DAWDAW_SAMPLE=/path/to/file.wav pnpm dev starts with a sample already loaded.
+      const sample = process.env["DAWDAW_SAMPLE"];
+      if (sample) this.load(sample);
     });
     child.stderr.on("data", (data) => console.error(`[engine] ${String(data).trimEnd()}`));
 
@@ -82,6 +91,26 @@ export class EngineProcess {
       // "playhead <count> <position>..." -- the count is redundant, the positions are what matter.
       const positions = line.split(" ").slice(2).map(Number);
       if (positions.every(Number.isFinite)) this.handlers.onPlayhead(positions);
+      return true;
+    }
+
+    if (line.startsWith("params ")) {
+      // "params <start> <end> <loopStart> <loopEnd> <loop 0|1> <tune> <gain dB>"
+      const match = /^params (\S+) (\S+) (\S+) (\S+) ([01]) (\S+) (\S+)$/.exec(line);
+      if (match) {
+        const [start, end, loopStart, loopEnd, tune, gainDb] = [1, 2, 3, 4, 6, 7].map((i) => Number(match[i]));
+        if ([start, end, loopStart, loopEnd, tune, gainDb].every(Number.isFinite)) {
+          this.handlers.onParams({
+            start: start!,
+            end: end!,
+            loopStart: loopStart!,
+            loopEnd: loopEnd!,
+            loop: match[5] === "1",
+            tune: tune!,
+            gainDb: gainDb!,
+          });
+        }
+      }
       return true;
     }
 

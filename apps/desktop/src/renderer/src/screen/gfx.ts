@@ -29,10 +29,11 @@ export class Framebuffer {
     this.rect(x + w - 1, y, 1, h, shade);
   }
 
-  /** Flips lightest<->darkest and light<->dark down one pixel column, so it shows over anything. */
-  invertColumn(x: number, y: number, h: number): void {
+  /** Flips lightest<->darkest and light<->dark down one pixel column, so it shows over anything.
+      `step` 2 flips every other pixel: a dotted line. */
+  invertColumn(x: number, y: number, h: number, step = 1): void {
     if (x < 0 || x >= SCREEN_W) return;
-    for (let yy = Math.max(0, y); yy < Math.min(SCREEN_H, y + h); yy++) {
+    for (let yy = Math.max(0, y); yy < Math.min(SCREEN_H, y + h); yy += step) {
       const i = yy * SCREEN_W + x;
       this.pixels[i] = 3 - this.pixels[i]!;
     }

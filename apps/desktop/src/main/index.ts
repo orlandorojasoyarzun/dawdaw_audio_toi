@@ -46,6 +46,7 @@ void app.whenReady().then(() => {
   };
   const engine = new EngineProcess(engineBinaryPath(), {
     onSample: (sample) => toWindows("engine:sample", sample),
+    onParams: (params) => toWindows("engine:params", params),
     onPlayhead: (positions) => toWindows("engine:playhead", positions),
   });
   engine.start();

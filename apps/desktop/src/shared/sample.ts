@@ -8,3 +8,16 @@ export interface LoadedSample {
   peakMin: number[];
   peakMax: number[];
 }
+
+/** The sampler's knobs, as the engine reports them after every change. */
+export interface SamplerParams {
+  /** Positions are fractions of the file, 0..1. */
+  start: number;
+  end: number;
+  loopStart: number;
+  loopEnd: number;
+  loop: boolean;
+  /** Semitones. */
+  tune: number;
+  gainDb: number;
+}

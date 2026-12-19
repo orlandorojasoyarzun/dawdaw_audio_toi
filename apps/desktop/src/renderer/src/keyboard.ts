@@ -19,8 +19,18 @@ const PIANO_KEYS = new Map<string, number>([
   ["KeyK", 12], // C
 ]);
 
-/** Wires the keyboard to the engine. Returns a function that removes the listeners. */
-export function installKeyboard(engine: Engine): () => void {
+/** What the keys that are not piano keys can ask of the screen. */
+export interface EditorControls {
+  /** Moves the selection along the parameter bar; wraps around at both ends. */
+  selectTab(step: 1 | -1): void;
+  /** Nudges the selected parameter; `coarse` is the Shift key. */
+  adjust(direction: 1 | -1, coarse: boolean): void;
+  /** Starts the sample without holding a key, or stops everything if it is already sounding. */
+  togglePlay(): void;
+}
+
+/** Wires the keyboard to the engine and the editor. Returns a function that removes the listeners. */
+export function installKeyboard(engine: Engine, editor: EditorControls): () => void {
   // Which note each physical key started, so its release always stops the same note.
   const held = new Map<string, number>();
 
@@ -30,7 +40,31 @@ export function installKeyboard(engine: Engine): () => void {
   };
 
   const press = (event: KeyboardEvent) => {
-    if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+
+    switch (event.code) {
+      // Up and down turn the knob. They repeat while held on purpose.
+      case "ArrowUp":
+      case "ArrowDown":
+        event.preventDefault();
+        editor.adjust(event.code === "ArrowUp" ? 1 : -1, event.shiftKey);
+        return;
+      // Left and right (or Tab) walk along the button bar, one step per press.
+      case "ArrowLeft":
+      case "ArrowRight":
+      case "Tab":
+        event.preventDefault(); // Tab would otherwise try to move the browser focus
+        if (!event.repeat) {
+          editor.selectTab(event.code === "ArrowLeft" || (event.code === "Tab" && event.shiftKey) ? -1 : 1);
+        }
+        return;
+      case "Space":
+        event.preventDefault(); // would scroll the page
+        if (!event.repeat) editor.togglePlay();
+        return;
+    }
+
+    if (event.repeat) return;
 
     if (event.code === "KeyO") {
       // The file dialog swallows key-up events, so stop everything first.
