@@ -5,6 +5,7 @@ import { installKeyboard } from "./keyboard.ts";
 import { installMouse } from "./mouse.ts";
 import { DEFAULT_PARAMS, PARAM_TABS, stepCommand } from "./parameters.ts";
 import { Framebuffer } from "./screen/gfx.ts";
+import { drawArrangement } from "./screen/arrangement.ts";
 import { drawSampleEditor } from "./screen/sampleEditor.ts";
 import { SCREEN_H, SCREEN_W } from "./screen/theme.ts";
 
@@ -21,6 +22,7 @@ export function App() {
     let params: SamplerParams = DEFAULT_PARAMS;
     let playheads: number[] = [];
     let tab = 0;
+    let view: "sample" | "arrangement" = "sample";
     // True from the moment Space starts a note until the engine reports silence. The playheads
     // alone are not enough: they take up to 20 ms to show the note, and a quick second press
     // would start another one.
@@ -36,7 +38,8 @@ export function App() {
       frameQueued = true;
       requestAnimationFrame(() => {
         frameQueued = false;
-        drawSampleEditor(fb, { sample, params, playheads, tab });
+        if (view === "sample") drawSampleEditor(fb, { sample, params, playheads, tab });
+        else drawArrangement(fb);
         fb.toRgba(image.data);
         ctx.putImageData(image, 0, 0);
       });
@@ -64,6 +67,10 @@ export function App() {
       tab = index;
       redraw();
     };
+    const toggleView = () => {
+      view = view === "sample" ? "arrangement" : "sample";
+      redraw();
+    };
     const togglePlay = () => {
       if (!sample) return;
       if (latched || playheads.length > 0) {
@@ -76,16 +83,18 @@ export function App() {
     };
 
     const stopKeyboard = installKeyboard(engine, {
-      selectTab: (step) => selectTab((tab + step + PARAM_TABS.length) % PARAM_TABS.length),
+      selectTab: (step) => view === "sample" && selectTab((tab + step + PARAM_TABS.length) % PARAM_TABS.length),
       adjust(direction, coarse) {
         // Positions are fractions of a file, so they mean nothing until one is loaded.
-        if (!sample) return;
+        if (view !== "sample" || !sample) return;
         engine.send(stepCommand(PARAM_TABS[tab]!, params, direction, coarse));
       },
+      toggleView,
       togglePlay,
     });
 
     const stopMouse = installMouse(canvas, {
+      enabled: () => view === "sample",
       view: () => ({ sample, params, playheads, tab }),
       selectTab,
       toggleLoop() {

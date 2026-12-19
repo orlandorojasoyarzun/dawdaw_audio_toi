@@ -25,6 +25,8 @@ export interface EditorControls {
   selectTab(step: 1 | -1): void;
   /** Nudges the selected parameter; `coarse` is the Shift key. */
   adjust(direction: 1 | -1, coarse: boolean): void;
+  /** Switches between the Sample and the Arrangement screens. */
+  toggleView(): void;
   /** Starts the sample without holding a key, or stops everything if it is already sounding. */
   togglePlay(): void;
 }
@@ -49,14 +51,16 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
         event.preventDefault();
         editor.adjust(event.code === "ArrowUp" ? 1 : -1, event.shiftKey);
         return;
-      // Left and right (or Tab) walk along the button bar, one step per press.
+      // Left and right walk along the button bar, one step per press.
       case "ArrowLeft":
       case "ArrowRight":
+        event.preventDefault();
+        if (!event.repeat) editor.selectTab(event.code === "ArrowLeft" ? -1 : 1);
+        return;
+      // Tab flips between the Sample and the Arrangement screens.
       case "Tab":
         event.preventDefault(); // Tab would otherwise try to move the browser focus
-        if (!event.repeat) {
-          editor.selectTab(event.code === "ArrowLeft" || (event.code === "Tab" && event.shiftKey) ? -1 : 1);
-        }
+        if (!event.repeat) editor.toggleView();
         return;
       case "Space":
         event.preventDefault(); // would scroll the page
