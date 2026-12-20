@@ -5,7 +5,7 @@ import { installKeyboard } from "./keyboard.ts";
 import { installMouse } from "./mouse.ts";
 import { DEFAULT_PARAMS, PARAM_TABS, stepCommand } from "./parameters.ts";
 import { Framebuffer } from "./screen/gfx.ts";
-import { drawArrangement } from "./screen/arrangement.ts";
+import { TRACK_COUNT, drawArrangement } from "./screen/arrangement.ts";
 import { drawSampleEditor } from "./screen/sampleEditor.ts";
 import { SCREEN_H, SCREEN_W } from "./screen/theme.ts";
 
@@ -22,6 +22,7 @@ export function App() {
     let params: SamplerParams = DEFAULT_PARAMS;
     let playheads: number[] = [];
     let tab = 0;
+    let track = 0;
     let view: "sample" | "arrangement" = "sample";
     // True from the moment Space starts a note until the engine reports silence. The playheads
     // alone are not enough: they take up to 20 ms to show the note, and a quick second press
@@ -39,7 +40,7 @@ export function App() {
       requestAnimationFrame(() => {
         frameQueued = false;
         if (view === "sample") drawSampleEditor(fb, { sample, params, playheads, tab });
-        else drawArrangement(fb);
+        else drawArrangement(fb, { track });
         fb.toRgba(image.data);
         ctx.putImageData(image, 0, 0);
       });
@@ -86,7 +87,13 @@ export function App() {
       selectTab: (step) => view === "sample" && selectTab((tab + step + PARAM_TABS.length) % PARAM_TABS.length),
       adjust(direction, coarse) {
         // Positions are fractions of a file, so they mean nothing until one is loaded.
-        if (view !== "sample" || !sample) return;
+        if (view === "arrangement") {
+          // Up goes to the track above.
+          track = Math.min(TRACK_COUNT - 1, Math.max(0, track - direction));
+          redraw();
+          return;
+        }
+        if (!sample) return;
         engine.send(stepCommand(PARAM_TABS[tab]!, params, direction, coarse));
       },
       toggleView,
