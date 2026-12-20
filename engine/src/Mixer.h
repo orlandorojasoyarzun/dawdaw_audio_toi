@@ -76,6 +76,33 @@ public:
 
     void setMetronome (bool on) { metronomeOn.store (on); }
 
+    // --- The faders. Volumes are in dB: -60 and below is silence, +6 is the most. ---
+    static constexpr float minVolumeDb = -60.0f;
+    static constexpr float maxVolumeDb = 6.0f;
+
+    /** Sets a track's volume and returns the value applied (clamped). `index` must be 0..numTracks-1. */
+    float setVolume (int index, double db)
+    {
+        const auto applied = juce::jlimit (minVolumeDb, maxVolumeDb, static_cast<float> (db));
+        volumeDb[static_cast<size_t> (index)].store (applied);
+        return applied;
+    }
+
+    float volume (int index) const { return volumeDb[static_cast<size_t> (index)].load(); }
+
+    /** A muted track keeps running, silently, so un-muting it is still in time. */
+    void setMuted (int index, bool mute) { muted[static_cast<size_t> (index)].store (mute); }
+    bool isMuted (int index) const { return muted[static_cast<size_t> (index)].load(); }
+
+    float setMasterVolume (double db)
+    {
+        const auto applied = juce::jlimit (minVolumeDb, maxVolumeDb, static_cast<float> (db));
+        masterDb.store (applied);
+        return applied;
+    }
+
+    float masterVolume() const { return masterDb.load(); }
+
     TransportState transportState() const
     {
         TransportState state;
@@ -92,6 +119,7 @@ public:
     void audioDeviceAboutToStart (juce::AudioIODevice* device) override
     {
         sampleRate = device->getCurrentSampleRate();
+        scratch.setSize (2, maxBlock, false, false, true); // allocated here, never in the callback
         for (auto& t : tracks)
             t->prepare (sampleRate);
     }
@@ -141,10 +169,27 @@ public:
         if (running)
             scheduleSteps (numSamples);
 
-        for (auto& t : tracks)
-            t->addNextBlock (stereo, numSamples);
+        // Every track renders on its own, gets its fader, and is added to the mix. The gain moves in a
+        // ramp over the block, so turning a fader never clicks.
+        if (numSamples <= scratch.getNumSamples())
+        {
+            for (size_t i = 0; i < tracks.size(); ++i)
+            {
+                scratch.clear (0, numSamples);
+                tracks[i]->addNextBlock (scratch, numSamples);
 
-        stereo.applyGain (masterGain);
+                const float target = muted[i].load() ? 0.0f : toGain (volumeDb[i].load());
+                scratch.applyGainRamp (0, numSamples, lastGain[i], target);
+                lastGain[i] = target;
+
+                for (int ch = 0; ch < 2; ++ch)
+                    stereo.addFrom (ch, 0, scratch, ch, 0, numSamples);
+            }
+        }
+
+        const float masterTarget = masterGain * toGain (masterDb.load());
+        stereo.applyGainRamp (0, numSamples, lastMasterGain, masterTarget);
+        lastMasterGain = masterTarget;
 
         if (running)
             mixClickAndAdvance (stereo, numSamples);
@@ -246,6 +291,10 @@ private:
         clickStep = static_cast<float> (juce::MathConstants<double>::twoPi * frequency / sampleRate);
     }
 
+    static constexpr int maxBlock = 8192; // the largest buffer the engine accepts is 4096
+
+    static float toGain (float db) { return db <= minVolumeDb ? 0.0f : std::pow (10.0f, db / 20.0f); }
+
     static constexpr float masterGain = 0.4f; // headroom for several voices and tracks; will become a parameter
     static constexpr float clickGain = 0.3f;
     static constexpr int startNote = 60;      // middle C: plays the file at its original pitch
@@ -260,9 +309,15 @@ private:
     std::atomic<bool> metronomeOn { false };
     std::atomic<bool> playingFlag { false };
     std::atomic<double> beatsPlayed { 0.0 };
+    std::array<std::atomic<float>, numTracks> volumeDb {}; // 0 dB
+    std::array<std::atomic<bool>, numTracks> muted {};
+    std::atomic<float> masterDb { 0.0f };
     static_assert (std::atomic<double>::is_always_lock_free);
 
     // Audio thread only.
+    juce::AudioBuffer<float> scratch;
+    std::array<float, numTracks> lastGain = [] { std::array<float, numTracks> g; g.fill (1.0f); return g; }();
+    float lastMasterGain = 0.4f;
     double sampleRate = 44100.0;
     bool running = false;
     double beatPosition = 0.0;  // beats since play, fractional, at the start of the block being rendered

@@ -123,6 +123,24 @@ void printPattern (int track, const Pattern& pattern)
     emit (out.str());
 }
 
+// A channel strip, sent after every change to it, and the master after every change to it:
+//   channel <track> <volume in dB> <muted 0|1>
+//   master <volume in dB>
+void printChannel (int track, const Mixer& mixer)
+{
+    std::ostringstream out;
+    out << "channel " << track << ' ' << std::fixed << std::setprecision (1) << mixer.volume (track) << ' '
+        << (mixer.isMuted (track) ? 1 : 0);
+    emit (out.str());
+}
+
+void printMaster (const Mixer& mixer)
+{
+    std::ostringstream out;
+    out << "master " << std::fixed << std::setprecision (1) << mixer.masterVolume();
+    emit (out.str());
+}
+
 // Reads an optional integer argument, e.g. the "60" in "noteOn 60". Keeps `value` if absent.
 bool readOptionalInt (std::istringstream& in, int& value)
 {
@@ -200,6 +218,9 @@ private:
 // Commands arrive as one text line each on stdin:
 // Commands for one track start with "track <0-7>":
 //   track <n> load <path to an audio file>
+//   track <n> volume <dB>                                   the track's fader: -60 (silence) to +6, 0 = unchanged
+//   track <n> mute <on|off>                                 a muted track keeps running, silently
+//   master volume <dB>                                      the master fader, same range
 //   track <n> unload                                        empty the track (answers "unloaded <n>")
 //   track <n> set <start|end|loopStart|loopEnd|tune|gain|loop|beats> <number>
 //        positions are 0..1 of the file, tune is in semitones, gain in dB, loop is 0 or 1,
@@ -269,7 +290,7 @@ int main()
             in >> command;
         }
 
-        const bool needsTrack = command == "load" || command == "unload" || command == "set" || command == "noteOn" || command == "step" || command == "clear" || command == "random" || command == "length";
+        const bool needsTrack = command == "load" || command == "unload" || command == "volume" || command == "mute" || command == "set" || command == "noteOn" || command == "step" || command == "clear" || command == "random" || command == "length";
         if (needsTrack && track == nullptr)
         {
             emit ("error " + command + " needs a track: track <0-" + std::to_string (Mixer::numTracks - 1) + "> " + command);
@@ -297,6 +318,50 @@ int main()
                     reply << " (cut: first " << std::fixed << std::setprecision (1) << loaded.seconds
                           << " s of " << loaded.fullSeconds << " s)";
                 emit (reply.str());
+            }
+        }
+        else if (command == "volume")
+        {
+            double db = 0.0;
+            if (! (in >> db))
+            {
+                emit ("error volume expects a number in dB");
+            }
+            else
+            {
+                mixer.setVolume (trackIndex, db);
+                printChannel (trackIndex, mixer);
+                emit ("ok volume");
+            }
+        }
+        else if (command == "mute")
+        {
+            std::string state;
+            in >> state;
+            if (state != "on" && state != "off")
+            {
+                emit ("error mute expects on or off");
+            }
+            else
+            {
+                mixer.setMuted (trackIndex, state == "on");
+                printChannel (trackIndex, mixer);
+                emit ("ok mute " + state);
+            }
+        }
+        else if (command == "master")
+        {
+            std::string what;
+            double db = 0.0;
+            if (! (in >> what >> db) || what != "volume")
+            {
+                emit ("error master expects: volume <dB>");
+            }
+            else
+            {
+                mixer.setMasterVolume (db);
+                printMaster (mixer);
+                emit ("ok master");
             }
         }
         else if (command == "unload")
