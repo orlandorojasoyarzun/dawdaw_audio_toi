@@ -23,4 +23,18 @@ export interface SamplerParams {
   /** Semitones. */
   tune: number;
   gainDb: number;
+  /** How many beats start..end lasts; 0 = off, the sample keeps its own speed. */
+  beats: number;
 }
+
+/** The engine's clock, as it reports it. Bars and beats count from 1, in 4/4. */
+export interface Transport {
+  playing: boolean;
+  bpm: number;
+  bar: number;
+  beat: number;
+  metronome: boolean;
+}
+
+export const MIN_BPM = 20;
+export const MAX_BPM = 300;

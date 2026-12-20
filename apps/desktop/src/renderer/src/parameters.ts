@@ -1,6 +1,6 @@
 import type { SamplerParams } from "../../shared/sample.ts";
 
-export type ParamKind = "position" | "semitones" | "decibels" | "switch";
+export type ParamKind = "position" | "semitones" | "decibels" | "switch" | "beats";
 
 /** One button of the parameter bar: which engine parameter it drives and how far a key press moves it. */
 export interface ParamTab {
@@ -34,6 +34,7 @@ export const PARAM_TABS: readonly ParamTab[] = [
   { label: "TUNE", engineName: "tune", kind: "semitones", fine: 0.1, coarse: 1, read: (p) => p.tune },
   { label: "GAIN", engineName: "gain", kind: "decibels", fine: 0.5, coarse: 3, read: (p) => p.gainDb },
   { label: "LOOP", engineName: "loop", kind: "switch", fine: 1, coarse: 1, read: (p) => (p.loop ? 1 : 0) },
+  { label: "BEATS", engineName: "beats", kind: "beats", fine: 1, coarse: 4, read: (p) => p.beats },
 ];
 
 export const DEFAULT_PARAMS: SamplerParams = {
@@ -44,9 +45,10 @@ export const DEFAULT_PARAMS: SamplerParams = {
   loop: false,
   tune: 0,
   gainDb: 0,
+  beats: 0,
 };
 
-const DECIMALS: Record<ParamKind, number> = { position: 4, semitones: 2, decibels: 1, switch: 0 };
+const DECIMALS: Record<ParamKind, number> = { position: 4, semitones: 2, decibels: 1, switch: 0, beats: 2 };
 
 /** The command that moves `tab` one step from where it is now. The engine clamps it to the valid range. */
 export function stepCommand(tab: ParamTab, params: SamplerParams, direction: 1 | -1, coarse: boolean): string {

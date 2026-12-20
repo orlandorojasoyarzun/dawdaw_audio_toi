@@ -48,6 +48,7 @@ void app.whenReady().then(() => {
     onSample: (track, sample) => toWindows("engine:sample", track, sample),
     onParams: (track, params) => toWindows("engine:params", track, params),
     onPlayhead: (track, positions) => toWindows("engine:playhead", track, positions),
+    onTransport: (transport) => toWindows("engine:transport", transport),
   });
   engine.start();
   app.on("before-quit", () => engine.stop());

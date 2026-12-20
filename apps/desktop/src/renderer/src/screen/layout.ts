@@ -1,7 +1,8 @@
 // Where things are on the editor screen. Drawing and mouse hit-testing both read this, so a
 // button or marker is clickable exactly where it is drawn. Pure data and functions, no DOM.
-import type { LoadedSample, SamplerParams } from "../../../shared/sample.ts";
+import type { LoadedSample, SamplerParams, Transport } from "../../../shared/sample.ts";
 import { DEFAULT_PARAMS, effectiveLoop, PARAM_TABS, type ParamTab } from "../parameters.ts";
+import { STATUS_ROW, TRANSPORT_COL, TRANSPORT_WIDTH } from "./status.ts";
 import { CELL_H, CELL_W, SCREEN_W } from "./theme.ts";
 
 /** Everything the editor screen shows. The drawing code reads it and keeps nothing between frames. */
@@ -12,6 +13,8 @@ export interface EditorView {
   playheads: readonly number[];
   /** Index into PARAM_TABS of the selected button. */
   tab: number;
+  /** The clock, for the status bar. */
+  transport: Transport;
 }
 
 // The waveform is drawn one pixel column per step, inside a one-cell margin on each side.
@@ -23,10 +26,6 @@ export const MAIN = { y: 2 * CELL_H, h: 18 * CELL_H };
 export const OVERVIEW = { y: 22 * CELL_H, h: 7 * CELL_H };
 
 export const TAB_ROW = 20;
-export const STATUS_ROW = 29;
-// "PLAY"/"STOP" in the status bar: the text starts after " 124 BPM | ".
-export const TRANSPORT_COL = 11;
-export const TRANSPORT_WIDTH = 4;
 
 /** x pixel of a 0..1 position in the file. */
 export function markerX(fraction: number): number {
@@ -70,7 +69,10 @@ export function markerRank(markerTab: number, selectedTab: number): number {
 }
 
 export function tabLabel(tab: ParamTab, params: SamplerParams): string {
-  return tab.kind === "switch" ? `LOOP:${params.loop ? "ON" : "--"}` : tab.label;
+  if (tab.kind === "switch") return `LOOP:${params.loop ? "ON" : "--"}`;
+  // Padded to a fixed width, like the loop button, so the buttons never move.
+  if (tab.kind === "beats") return `BEATS:${(params.beats > 0 ? String(params.beats) : "--").padStart(4)}`;
+  return tab.label;
 }
 
 export interface TabSpan {
@@ -81,7 +83,7 @@ export interface TabSpan {
 }
 
 /** Where each button sits in the bar. A gap separates the positions from the rest.
-    The width never changes with the loop state (ON and -- are the same length). */
+    The width never changes with the loop state or the number of beats. */
 export function tabSpans(): TabSpan[] {
   const spans: TabSpan[] = [];
   let col = 1;

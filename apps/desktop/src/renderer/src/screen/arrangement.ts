@@ -1,6 +1,7 @@
-import { TRACK_COUNT } from "../../../shared/sample.ts";
+import { TRACK_COUNT, type Transport } from "../../../shared/sample.ts";
 import type { Framebuffer } from "./gfx.ts";
-import { CELL_H, CELL_W, GRID, INK, PAPER, SCREEN_W, SHADOW } from "./theme.ts";
+import { drawStatusBar } from "./status.ts";
+import { CELL_H, CELL_W, COLS, GRID, INK, PAPER, SCREEN_W, SHADOW } from "./theme.ts";
 
 /** What the Arrangement screen needs to know. */
 export interface ArrangementView {
@@ -8,6 +9,7 @@ export interface ArrangementView {
   track: number;
   /** The name of the sample on each track, or null while the track is empty. */
   names: readonly (string | null)[];
+  transport: Transport;
 }
 
 // Layout, in text rows (12 px each) and columns (8 px each).
@@ -16,7 +18,6 @@ const RULER_ROW = 1;
 const FIRST_TRACK_ROW = 2;
 const TRACK_ROWS = 2; // each track is two text rows tall
 const PANEL_ROW = FIRST_TRACK_ROW + TRACK_COUNT * TRACK_ROWS; // the sequencer panel starts here
-const STATUS_ROW = 29;
 
 const NAME_COLS = 10; // track names on the left
 const TIMELINE_X = NAME_COLS * CELL_W;
@@ -29,6 +30,8 @@ export function drawArrangement(fb: Framebuffer, view: ArrangementView): void {
 
   fb.text(0, HEADER_ROW, " DAWDAW  ARRANGEMENT ", PAPER, INK);
   fb.rect(21 * CELL_W, HEADER_ROW * CELL_H, SCREEN_W - 21 * CELL_W, CELL_H, INK);
+  const hint = "TAB:SAMPLE UP/DN:TRACK SPC:PLAY ";
+  fb.text(COLS - hint.length, HEADER_ROW, hint, PAPER, INK);
 
   // Ruler: a bar number at the start of every bar.
   for (let bar = 0; bar < BARS; bar++) {
@@ -58,6 +61,5 @@ export function drawArrangement(fb: Framebuffer, view: ArrangementView): void {
   fb.text(0, PANEL_ROW, ` SEQUENCER  TRACK ${view.track + 1} `, PAPER, INK);
   fb.text(2, PANEL_ROW + 3, "(EMPTY)", SHADOW);
 
-  fb.text(0, STATUS_ROW, "TAB:SAMPLE VIEW  UP/DN:TRACK", INK);
-  fb.rect(0, STATUS_ROW * CELL_H, SCREEN_W, 1, INK);
+  drawStatusBar(fb, view.transport);
 }

@@ -6,9 +6,7 @@ import {
   MAIN,
   markerRank,
   OVERVIEW,
-  STATUS_ROW,
   TAB_ROW,
-  TRANSPORT_COL,
   WAVE_W,
   WAVE_X,
   markerX,
@@ -16,6 +14,7 @@ import {
   tabSpans,
   visibleMarkers,
 } from "./layout.ts";
+import { drawStatusBar } from "./status.ts";
 import { CELL_H, CELL_W, COLS, GRID, INK, PAPER, SCREEN_W } from "./theme.ts";
 
 export type { EditorView };
@@ -101,6 +100,8 @@ function readout(view: EditorView): string {
       return `${tab.label} = ${value > 0 ? "+" : ""}${value.toFixed(2)} ST`;
     case "decibels":
       return `${tab.label} = ${value > 0 ? "+" : ""}${value.toFixed(1)} DB`;
+    case "beats":
+      return value > 0 ? `${tab.label} = ${value}   SPEED FOLLOWS THE TEMPO` : `${tab.label} = OFF   OWN SPEED`;
     case "switch":
       return `${tab.label} = ${value ? "ON" : "OFF"}`;
   }
@@ -165,11 +166,5 @@ export function drawSampleEditor(fb: Framebuffer, view: EditorView): void {
   fb.frame(0, ovY, SCREEN_W, ovH, INK);
 
   // Row 29: status bar
-  // Only PLAY/STOP is real so far; the tempo and the output figures are still placeholders.
-  const transport = playheads.length > 0 ? "PLAY" : "STOP";
-  const status = ` 124 BPM | ${transport} | KBD PIANO OCT 4 | OUT 44.1K/512 = 11.6MS`;
-  fb.text(0, STATUS_ROW, status.padEnd(COLS), PAPER, INK);
-  fb.text(COLS - 7, STATUS_ROW, "DAWDAW ", PAPER, INK);
-  // PLAY/STOP is a button: underline it, so it reads as clickable.
-  fb.rect(TRANSPORT_COL * CELL_W, (STATUS_ROW + 1) * CELL_H - 2, 4 * CELL_W, 1, PAPER);
+  drawStatusBar(fb, view.transport);
 }

@@ -1,14 +1,15 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 
-import { TRACK_COUNT, type LoadedSample, type SamplerParams } from "../shared/sample";
+import { TRACK_COUNT, type LoadedSample, type SamplerParams, type Transport } from "../shared/sample";
 
 // The only commands the renderer is allowed to forward to the engine.
 // "load" is deliberately missing: only the main process may tell the engine which file to read.
 // "set" takes a plain decimal number; the engine clamps it to the parameter's range.
+// "tempo" takes 20 to 300 with at most one decimal; the engine clamps it anyway.
 // Everything about one track starts with "track <0-7>"; a bare "noteOff" releases every track.
 const ALLOWED_COMMAND =
-  /^(track [0-7] (noteOn \d{1,3}( \d{1,3})?|noteOff( \d{1,3})?|set (start|end|loopStart|loopEnd|tune|gain) -?\d{1,3}(\.\d{1,4})?|set loop [01])|noteOff|buffer \d{2,4})$/;
+  /^(track [0-7] (noteOn \d{1,3}( \d{1,3})?|noteOff( \d{1,3})?|set (start|end|loopStart|loopEnd|tune|gain|beats) -?\d{1,3}(\.\d{1,4})?|set loop [01])|noteOff|buffer \d{2,4}|tempo \d{2,3}(\.\d)?|transport (play|stop)|metronome (on|off))$/;
 
 /** What the engine reports on its own, without being asked. */
 export interface EngineHandlers {
@@ -17,6 +18,8 @@ export interface EngineHandlers {
   onParams(track: number, params: SamplerParams): void;
   /** Where each sounding note of a track is in its sample, 0..1. Empty when the track is silent. */
   onPlayhead(track: number, positions: number[]): void;
+  /** The clock: after every change, and at every beat while it runs. */
+  onTransport(transport: Transport): void;
 }
 
 /** Runs the C++ audio engine as a child process and talks to it in text lines over stdio. */
@@ -38,8 +41,8 @@ export class EngineProcess {
     this.child = child;
 
     createInterface({ input: child.stdout }).on("line", (line) => {
-      // Playhead lines arrive about 50 times a second; keep them out of the log.
-      if (!line.startsWith("playhead ")) {
+      // Playhead lines arrive about 50 times a second and transport lines at every beat; keep them out of the log.
+      if (!line.startsWith("playhead ") && !line.startsWith("transport ")) {
         console.log(`[engine] ${line.length > 120 ? `${line.slice(0, 120)}…` : line}`);
       }
       if (this.handleEvent(line)) return;
@@ -96,12 +99,27 @@ export class EngineProcess {
       return true;
     }
 
+    if (line.startsWith("transport ")) {
+      // "transport <playing 0|1> <bpm> <bar> <beat> <metronome 0|1>"
+      const match = /^transport ([01]) (\S+) (\d+) (\d+) ([01])$/.exec(line);
+      if (match && Number.isFinite(Number(match[2]))) {
+        this.handlers.onTransport({
+          playing: match[1] === "1",
+          bpm: Number(match[2]),
+          bar: Number(match[3]),
+          beat: Number(match[4]),
+          metronome: match[5] === "1",
+        });
+      }
+      return true;
+    }
+
     if (line.startsWith("params ")) {
-      // "params <track> <start> <end> <loopStart> <loopEnd> <loop 0|1> <tune> <gain dB>"
-      const match = /^params (\d+) (\S+) (\S+) (\S+) (\S+) ([01]) (\S+) (\S+)$/.exec(line);
+      // "params <track> <start> <end> <loopStart> <loopEnd> <loop 0|1> <tune> <gain dB> <beats>"
+      const match = /^params (\d+) (\S+) (\S+) (\S+) (\S+) ([01]) (\S+) (\S+) (\S+)$/.exec(line);
       if (match) {
-        const [track, start, end, loopStart, loopEnd, tune, gainDb] = [1, 2, 3, 4, 5, 7, 8].map((i) => Number(match[i]));
-        if (isTrack(track) && [start, end, loopStart, loopEnd, tune, gainDb].every(Number.isFinite)) {
+        const [track, start, end, loopStart, loopEnd, tune, gainDb, beats] = [1, 2, 3, 4, 5, 7, 8, 9].map((i) => Number(match[i]));
+        if (isTrack(track) && [start, end, loopStart, loopEnd, tune, gainDb, beats].every(Number.isFinite)) {
           this.handlers.onParams(track, {
             start: start!,
             end: end!,
@@ -110,6 +128,7 @@ export class EngineProcess {
             loop: match[6] === "1",
             tune: tune!,
             gainDb: gainDb!,
+            beats: beats!,
           });
         }
       }

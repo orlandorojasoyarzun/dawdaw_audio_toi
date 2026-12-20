@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 
-import type { LoadedSample, SamplerParams } from "../shared/sample";
+import type { LoadedSample, SamplerParams, Transport } from "../shared/sample";
 
 // Only what the renderer needs, nothing more.
 contextBridge.exposeInMainWorld("dawdaw", {
@@ -27,6 +27,11 @@ contextBridge.exposeInMainWorld("dawdaw", {
       const listener = (_event: IpcRendererEvent, track: number, positions: number[]) => callback(track, positions);
       ipcRenderer.on("engine:playhead", listener);
       return () => ipcRenderer.removeListener("engine:playhead", listener);
+    },
+    onTransport: (callback: (transport: Transport) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, transport: Transport) => callback(transport);
+      ipcRenderer.on("engine:transport", listener);
+      return () => ipcRenderer.removeListener("engine:transport", listener);
     },
   },
 });

@@ -29,8 +29,11 @@ export interface EditorControls {
   adjust(direction: 1 | -1, coarse: boolean): void;
   /** Switches between the Sample and the Arrangement screens. */
   toggleView(): void;
-  /** Starts the sample without holding a key, or stops everything if it is already sounding. */
-  togglePlay(): void;
+  /** Space: starts or stops the whole transport. With `onlyTrack` (Shift+Space), just the selected track. */
+  togglePlay(onlyTrack: boolean): void;
+  /** Changes the tempo by `bpm` (negative to slow down). */
+  changeTempo(bpm: number): void;
+  toggleMetronome(): void;
 }
 
 /** Wires the keyboard to the engine and the editor. Returns a function that removes the listeners. */
@@ -67,11 +70,25 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
         return;
       case "Space":
         event.preventDefault(); // would scroll the page
-        if (!event.repeat) editor.togglePlay();
+        if (!event.repeat) editor.togglePlay(event.shiftKey);
         return;
     }
 
+    // Tempo: the key that is printed "-" or "+", whatever the keyboard layout. Shift moves by ten.
+    // Repeats are allowed, so holding the key sweeps the tempo.
+    if (event.key === "-" || event.key === "_" || event.key === "+" || event.key === "=" || event.key === "*") {
+      event.preventDefault();
+      const up = event.key === "+" || event.key === "=" || event.key === "*";
+      editor.changeTempo((up ? 1 : -1) * (event.shiftKey ? 10 : 1));
+      return;
+    }
+
     if (event.repeat) return;
+
+    if (event.code === "KeyM") {
+      editor.toggleMetronome();
+      return;
+    }
 
     if (event.code === "KeyO") {
       // The file dialog swallows key-up events, so stop everything first.
