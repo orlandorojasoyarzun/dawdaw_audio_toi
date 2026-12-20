@@ -43,6 +43,8 @@ export interface Channel {
   /** -60 and below is silence, 6 is the most; 0 leaves the track as it is. */
   volumeDb: number;
   muted: boolean;
+  /** While any track is in solo, only the tracks in solo are heard. */
+  solo: boolean;
 }
 
 export const MIN_VOLUME_DB = -60;

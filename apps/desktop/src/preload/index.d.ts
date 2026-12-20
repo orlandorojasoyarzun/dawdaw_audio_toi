@@ -12,6 +12,8 @@ export interface DawdawApi {
     runProject(action: "save" | "saveAs" | "open"): Promise<void>;
     /** Called with a track's volume and mute switch after every change to them. */
     onChannel(callback: (track: number, channel: Channel) => void): () => void;
+    /** Called with how loud each track is playing, then the master (whole dB, -60 = silence), while it changes. */
+    onLevels(callback: (levels: number[]) => void): () => void;
     /** Called with the master volume (dB) after every change to it. */
     onMaster(callback: (volumeDb: number) => void): () => void;
     /** Called when a track is emptied (opening a project does that to tracks without a sample). */

@@ -15,6 +15,8 @@ export interface MixerView {
   names: readonly (string | null)[];
   channels: readonly Channel[];
   masterDb: number;
+  /** How loud each track is playing, then the master, in dB. */
+  levels: readonly number[];
   transport: Transport;
 }
 
@@ -26,6 +28,9 @@ const FADER_TOP = 5 * CELL_H;
 const FADER_H = 18 * CELL_H;
 const VALUE_ROW = 24;
 const MUTE_ROW = 25;
+const SOLO_ROW = 26;
+const METER_X = 52; // from the left of the strip
+const METER_W = 7;
 const SLOT_W = 10;
 
 /** The text under a fader. */
@@ -41,14 +46,14 @@ function heightOf(db: number): number {
 
 function drawStrip(fb: Framebuffer, index: number, view: MixerView): void {
   const master = index === MASTER;
-  const channel = master ? { volumeDb: view.masterDb, muted: false } : view.channels[index]!;
+  const channel = master ? { volumeDb: view.masterDb, muted: false, solo: false } : view.channels[index]!;
   const selected = index === view.selected;
   const col = FIRST_COL + index * STRIP_COLS;
   const x = col * CELL_W;
   const bottom = FADER_TOP + FADER_H;
   const level = heightOf(channel.volumeDb);
 
-  if (selected) fb.dither(x, LABEL_ROW * CELL_H, STRIP_W - 2, (MUTE_ROW + 1 - LABEL_ROW) * CELL_H, GRID);
+  if (selected) fb.dither(x, LABEL_ROW * CELL_H, STRIP_W - 2, (SOLO_ROW + 1 - LABEL_ROW) * CELL_H, GRID);
 
   const title = master ? "MASTER" : `TRK ${index + 1}`;
   fb.text(col, LABEL_ROW, title.padEnd(STRIP_COLS - 1).slice(0, STRIP_COLS - 1), selected ? PAPER : INK, selected ? INK : undefined);
@@ -65,10 +70,16 @@ function drawStrip(fb: Framebuffer, index: number, view: MixerView): void {
   fb.rect(slotX - 8, handleY, SLOT_W + 16, 8, INK);
   fb.rect(slotX - 8, handleY + 3, SLOT_W + 16, 2, PAPER);
 
+  // The meter, beside the fader: what is really being heard, after the fader, the mute and the solo.
+  const meter = heightOf(view.levels[index] ?? MIN_VOLUME_DB);
+  fb.frame(x + METER_X, FADER_TOP, METER_W, FADER_H, SHADOW);
+  fb.rect(x + METER_X + 2, bottom - meter, METER_W - 4, meter, INK);
+
   const value = volumeLabel(channel.volumeDb).padStart(5);
   fb.text(col + 1, VALUE_ROW, value, selected ? INK : SHADOW);
   if (!master) {
     fb.text(col + 1, MUTE_ROW, channel.muted ? "[MUTE]" : " MUTE ", channel.muted ? PAPER : SHADOW, channel.muted ? INK : undefined);
+    fb.text(col + 1, SOLO_ROW, channel.solo ? "[SOLO]" : " SOLO ", channel.solo ? PAPER : SHADOW, channel.solo ? INK : undefined);
   }
 }
 
@@ -78,14 +89,14 @@ export function drawMixer(fb: Framebuffer, view: MixerView): void {
 
   fb.text(0, 0, " DAWDAW  MIXER ", PAPER, INK);
   fb.rect(15 * CELL_W, 0, SCREEN_W - 15 * CELL_W, CELL_H, INK);
-  const hint = "TAB:SCREEN L/R:CHANNEL UP/DN:VOLUME X:MUTE ?:HELP ";
+  const hint = "TAB:SCREEN L/R:CHANNEL UP/DN:VOLUME X:MUTE Z:SOLO ";
   fb.text(COLS - hint.length, 0, hint, PAPER, INK);
 
   for (let i = 0; i < STRIPS; i++) drawStrip(fb, i, view);
   // The master stands apart.
-  fb.dottedV(FIRST_COL * CELL_W + MASTER * STRIP_W - 3, LABEL_ROW * CELL_H, (MUTE_ROW + 1 - LABEL_ROW) * CELL_H, SHADOW);
+  fb.dottedV(FIRST_COL * CELL_W + MASTER * STRIP_W - 3, LABEL_ROW * CELL_H, (SOLO_ROW + 1 - LABEL_ROW) * CELL_H, SHADOW);
 
-  fb.text(1, 27, "SHIFT+UP/DN: 6 DB   ALT+UP/DN: 0.1 DB   X: MUTE THE TRACK", SHADOW);
+  fb.text(1, 28, "SHIFT+UP/DN: 6 DB   ALT+UP/DN: 0.1 DB   X: MUTE   Z: SOLO   ?: HELP", SHADOW);
 
   drawStatusBar(fb, view.transport);
 }

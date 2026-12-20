@@ -42,7 +42,8 @@ export function App() {
     let track = 0; // the selected track, 0-based
     let view: "sample" | "arrangement" | "mixer" = "sample";
     // The faders as the engine last reported them, and the strip the mixer keys act on (the last one is the master).
-    const channels: Channel[] = Array.from({ length: TRACK_COUNT }, () => ({ volumeDb: 0, muted: false }));
+    const channels: Channel[] = Array.from({ length: TRACK_COUNT }, () => ({ volumeDb: 0, muted: false, solo: false }));
+    let levels: number[] = Array.from({ length: STRIPS }, () => -60);
     let masterDb = 0;
     let strip = 0;
     let helpOpen = false;
@@ -68,7 +69,7 @@ export function App() {
         frameQueued = false;
         if (view === "sample") drawSampleEditor(fb, current());
         else if (view === "mixer") {
-          drawMixer(fb, { selected: strip, names: samples.map((sample) => sample?.name ?? null), channels, masterDb, transport });
+          drawMixer(fb, { selected: strip, names: samples.map((sample) => sample?.name ?? null), channels, masterDb, levels, transport });
         } else {
           drawArrangement(fb, {
             track,
@@ -126,6 +127,10 @@ export function App() {
       channels[index] = channel;
       redraw();
     });
+    const stopLevels = engine.onLevels((latest) => {
+      levels = latest;
+      if (view === "mixer") redraw(); // the meters only matter on that screen
+    });
     const stopMaster = engine.onMaster((volumeDb) => {
       masterDb = volumeDb;
       redraw();
@@ -151,6 +156,11 @@ export function App() {
       const current = strip === MASTER ? masterDb : channels[strip]!.volumeDb;
       const db = Math.round(Math.min(MAX_VOLUME_DB, Math.max(MIN_VOLUME_DB, current + delta)) * 10) / 10;
       engine.send(strip === MASTER ? `master volume ${db}` : `track ${strip} volume ${db}`);
+    };
+    const toggleSolo = () => {
+      const index = view === "mixer" ? strip : track;
+      if (index === MASTER) return;
+      engine.send(`track ${index} solo ${channels[index]!.solo ? "off" : "on"}`);
     };
     const toggleMute = () => {
       const index = view === "mixer" ? strip : track;
@@ -264,6 +274,7 @@ export function App() {
       changeTempo,
       toggleMetronome,
       toggleMute,
+      toggleSolo,
       toggleHelp() {
         helpOpen = !helpOpen;
         redraw();
@@ -303,6 +314,7 @@ export function App() {
       stopTransport();
       stopChannel();
       stopMaster();
+      stopLevels();
       stopKeyboard();
       stopMouse();
     };

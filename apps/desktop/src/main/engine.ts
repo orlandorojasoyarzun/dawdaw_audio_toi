@@ -12,7 +12,7 @@ import { DEFAULT_PARAMS, emptyPattern, type Project } from "./project";
 // "tempo" takes 20 to 300 with at most one decimal; the engine clamps it anyway.
 // Everything about one track starts with "track <0-7>"; a bare "noteOff" releases every track.
 const ALLOWED_COMMAND =
-  /^(track [0-7] (noteOn \d{1,3}( \d{1,3})?|noteOff( \d{1,3})?|set (start|end|loopStart|loopEnd|tune|gain|beats) -?\d{1,3}(\.\d{1,4})?|set loop [01]|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?)|clear|length ([1-9]|1[0-6])|volume -?\d{1,2}(\.\d)?|mute (on|off)|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|noteOff|buffer \d{2,4}|tempo \d{2,3}(\.\d)?|transport (play|stop)|metronome (on|off)|master volume -?\d{1,2}(\.\d)?)$/;
+  /^(track [0-7] (noteOn \d{1,3}( \d{1,3})?|noteOff( \d{1,3})?|set (start|end|loopStart|loopEnd|tune|gain|beats) -?\d{1,3}(\.\d{1,4})?|set loop [01]|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?)|clear|length ([1-9]|1[0-6])|volume -?\d{1,2}(\.\d)?|mute (on|off)|solo (on|off)|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|noteOff|buffer \d{2,4}|tempo \d{2,3}(\.\d)?|transport (play|stop)|metronome (on|off)|master volume -?\d{1,2}(\.\d)?)$/;
 
 /** What the engine reports on its own, without being asked. */
 export interface EngineHandlers {
@@ -28,6 +28,8 @@ export interface EngineHandlers {
   onPattern(track: number, pattern: Pattern): void;
   /** A track's fader and mute switch, after every change to them. */
   onChannel(track: number, channel: Channel): void;
+  /** How loud each track is playing, then the master, in whole dB (-60 = silence); about 50 times a second while it changes. */
+  onLevels(levels: number[]): void;
   /** The master fader in dB, after every change to it. */
   onMaster(volumeDb: number): void;
 }
@@ -48,7 +50,7 @@ export class EngineProcess {
   private readonly absentPaths: (string | null)[] = Array.from({ length: TRACK_COUNT }, () => null);
   private readonly paramsOf: SamplerParams[] = Array.from({ length: TRACK_COUNT }, () => DEFAULT_PARAMS);
   private readonly patternsOf: Pattern[] = Array.from({ length: TRACK_COUNT }, () => emptyPattern(PATTERN_STEPS));
-  private readonly channelOf: Channel[] = Array.from({ length: TRACK_COUNT }, () => ({ volumeDb: 0, muted: false }));
+  private readonly channelOf: Channel[] = Array.from({ length: TRACK_COUNT }, () => ({ volumeDb: 0, muted: false, solo: false }));
   private masterDb = 0;
   private tempo = 120;
   private metronome = false;
@@ -64,7 +66,7 @@ export class EngineProcess {
 
     createInterface({ input: child.stdout }).on("line", (line) => {
       // Playhead lines arrive about 50 times a second and transport lines at every beat; keep them out of the log.
-      if (!line.startsWith("playhead ") && !line.startsWith("transport ")) {
+      if (!line.startsWith("playhead ") && !line.startsWith("transport ") && !line.startsWith("levels ")) {
         console.log(`[engine] ${line.length > 120 ? `${line.slice(0, 120)}…` : line}`);
       }
       if (this.handleEvent(line)) return;
@@ -155,6 +157,7 @@ export class EngineProcess {
 
       this.write(`${prefix} volume ${track.volumeDb}`);
       this.write(`${prefix} mute ${track.muted ? "on" : "off"}`);
+      this.write(`${prefix} solo off`); // solo belongs to this session, not to the project
 
       // All 16 steps are written while the pattern is still long enough to hold them.
       this.write(`${prefix} length ${PATTERN_STEPS}`);
@@ -243,13 +246,20 @@ export class EngineProcess {
     }
 
     if (line.startsWith("channel ")) {
-      // "channel <track> <volume dB> <muted 0|1>"
-      const match = /^channel (\d+) (\S+) ([01])$/.exec(line);
+      // "channel <track> <volume dB> <muted 0|1> <solo 0|1>"
+      const match = /^channel (\d+) (\S+) ([01]) ([01])$/.exec(line);
       if (match && isTrack(Number(match[1])) && Number.isFinite(Number(match[2]))) {
-        const channel: Channel = { volumeDb: Number(match[2]), muted: match[3] === "1" };
+        const channel: Channel = { volumeDb: Number(match[2]), muted: match[3] === "1", solo: match[4] === "1" };
         this.channelOf[Number(match[1])] = channel;
         this.handlers.onChannel(Number(match[1]), channel);
       }
+      return true;
+    }
+
+    if (line.startsWith("levels ")) {
+      // "levels <dB of each track> <dB of the master>"
+      const levels = line.split(" ").slice(1).map(Number);
+      if (levels.length === TRACK_COUNT + 1 && levels.every(Number.isFinite)) this.handlers.onLevels(levels);
       return true;
     }
 

@@ -19,6 +19,11 @@ contextBridge.exposeInMainWorld("dawdaw", {
       ipcRenderer.on("engine:channel", listener);
       return () => ipcRenderer.removeListener("engine:channel", listener);
     },
+    onLevels: (callback: (levels: number[]) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, levels: number[]) => callback(levels);
+      ipcRenderer.on("engine:levels", listener);
+      return () => ipcRenderer.removeListener("engine:levels", listener);
+    },
     onMaster: (callback: (volumeDb: number) => void): (() => void) => {
       const listener = (_event: IpcRendererEvent, volumeDb: number) => callback(volumeDb);
       ipcRenderer.on("engine:master", listener);

@@ -39,6 +39,8 @@ export interface EditorControls {
   clearPattern(): void;
   /** X: mutes or un-mutes the selected track (in the Mixer, the selected channel). */
   toggleMute(): void;
+  /** Z: puts the selected track in solo, or takes it out. */
+  toggleSolo(): void;
   /** Switches to the next screen: Sample, Arrangement, Mixer. */
   toggleView(): void;
   /** Space: starts or stops the whole transport. With `onlyTrack` (Shift+Space), just the selected track. */
@@ -142,6 +144,11 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
 
     if (event.code === "KeyN") {
       editor.nextGeneratorField();
+      return;
+    }
+
+    if (event.code === "KeyZ") {
+      editor.toggleSolo();
       return;
     }
 
