@@ -1,11 +1,12 @@
 import { useEffect, useRef } from "react";
 
-import { MAX_BPM, MIN_BPM, TRACK_COUNT, type LoadedSample, type SamplerParams, type Transport } from "../../shared/sample.ts";
+import { MAX_BPM, MIN_BPM, PATTERN_STEPS, TRACK_COUNT, type LoadedSample, type Pattern, type SamplerParams, type Transport } from "../../shared/sample.ts";
+import { DEFAULT_GENERATOR, GENERATOR_FIELDS, nudge, nudgeSteps, randomCommand, type GeneratorSettings } from "./generator.ts";
 import { installKeyboard } from "./keyboard.ts";
 import { installMouse } from "./mouse.ts";
 import { DEFAULT_PARAMS, PARAM_TABS, stepCommand } from "./parameters.ts";
 import { Framebuffer } from "./screen/gfx.ts";
-import { drawArrangement } from "./screen/arrangement.ts";
+import { drawArrangement, stepAt } from "./screen/arrangement.ts";
 import { drawSampleEditor } from "./screen/sampleEditor.ts";
 import { SCREEN_H, SCREEN_W } from "./screen/theme.ts";
 
@@ -27,7 +28,13 @@ export function App() {
     // press would start another one.
     const latchedOf: boolean[] = Array.from({ length: TRACK_COUNT }, () => false);
     // Optimistic: flips as soon as a key is pressed; the engine's report then confirms it.
-    let transport: Transport = { playing: false, bpm: 120, bar: 1, beat: 1, metronome: false };
+    let transport: Transport = { playing: false, bpm: 120, bar: 1, beat: 1, metronome: false, step: 0 };
+    // The patterns as the engine last reported them, one per track, and where the editing keys act.
+    const patterns: Pattern[] = Array.from({ length: TRACK_COUNT }, () => Array.from({ length: PATTERN_STEPS }, () => null));
+    let cursor = 0; // the selected step, 0..15
+    let lastNote = 60; // the note a step gets when it is switched on: the last one the user set
+    let generator: GeneratorSettings = DEFAULT_GENERATOR;
+    let generatorField = 0; // index into GENERATOR_FIELDS
     let tab = 0;
     let track = 0; // the selected track, 0-based
     let view: "sample" | "arrangement" = "sample";
@@ -51,7 +58,17 @@ export function App() {
       requestAnimationFrame(() => {
         frameQueued = false;
         if (view === "sample") drawSampleEditor(fb, current());
-        else drawArrangement(fb, { track, names: samples.map((sample) => sample?.name ?? null), transport });
+        else {
+          drawArrangement(fb, {
+            track,
+            names: samples.map((sample) => sample?.name ?? null),
+            transport,
+            pattern: patterns[track]!,
+            cursor,
+            generator,
+            generatorField,
+          });
+        }
         fb.toRgba(image.data);
         ctx.putImageData(image, 0, 0);
       });
@@ -73,6 +90,11 @@ export function App() {
       redraw();
     });
 
+    const stopPattern = engine.onPattern((index, pattern) => {
+      patterns[index] = pattern;
+      if (index === track) cursor = Math.min(cursor, pattern.length - 1); // the pattern may have got shorter
+      redraw();
+    });
     const stopTransport = engine.onTransport((latest) => {
       transport = latest;
       redraw();
@@ -109,19 +131,76 @@ export function App() {
       const bpm = Math.min(MAX_BPM, Math.max(MIN_BPM, Math.round(transport.bpm) + delta));
       engine.send(`tempo ${bpm}`);
     };
-    const toggleMetronome = () => engine.send(`metronome ${transport.metronome ? "off" : "on"}`);
+    const toggleMetronome = () => {
+      transport = { ...transport, metronome: !transport.metronome };
+      engine.send(`metronome ${transport.metronome ? "on" : "off"}`);
+      redraw();
+    };
+
+    // The pattern of the selected track. Every change goes to the engine, which answers with the
+    // pattern as it now is, and that redraws the screen.
+    const sendStep = (index: number, note: number | null, velocity = 100) => {
+      engine.send(note === null ? `track ${track} step ${index} off` : `track ${track} step ${index} ${note} ${velocity}`);
+    };
+    const toggleStep = (index = cursor) => {
+      if (view !== "arrangement") return;
+      cursor = index;
+      const step = patterns[track]![index];
+      sendStep(index, step ? null : lastNote, step?.velocity);
+      redraw();
+    };
+    const moveNote = (semitones: number) => {
+      const step = patterns[track]![cursor];
+      if (!step) return;
+      lastNote = Math.min(127, Math.max(0, step.note + semitones));
+      sendStep(cursor, lastNote, step.velocity);
+    };
 
     const stopKeyboard = installKeyboard(engine, {
       track: () => track,
-      selectTab: (step) => view === "sample" && selectTab((tab + step + PARAM_TABS.length) % PARAM_TABS.length),
-      adjust(direction, coarse) {
-        // Positions are fractions of a file, so they mean nothing until one is loaded.
-        if (view === "arrangement") {
-          // Up goes to the track above.
-          track = Math.min(TRACK_COUNT - 1, Math.max(0, track - direction));
+      selectTab(step) {
+        if (view === "sample") selectTab((tab + step + PARAM_TABS.length) % PARAM_TABS.length);
+        else {
+          const length = patterns[track]!.length;
+          cursor = (cursor + step + length) % length;
           redraw();
+        }
+      },
+      toggleStep: () => toggleStep(),
+      randomize() {
+        if (view === "arrangement") engine.send(randomCommand(track, generator));
+      },
+      nextGeneratorField() {
+        if (view !== "arrangement") return;
+        generatorField = (generatorField + 1) % GENERATOR_FIELDS.length;
+        redraw();
+      },
+      changeGenerator(direction, coarse) {
+        if (view !== "arrangement") return;
+        const field = GENERATOR_FIELDS[generatorField]!;
+        if (field === "steps") {
+          // The pattern length is the selected track's own: the engine applies it and answers with the pattern.
+          engine.send(`track ${track} length ${nudgeSteps(patterns[track]!.length, direction, coarse, PATTERN_STEPS)}`);
           return;
         }
+        generator = nudge(generator, field, direction, coarse);
+        redraw();
+      },
+      clearPattern() {
+        if (view === "arrangement") engine.send(`track ${track} clear`);
+      },
+      adjust(direction, coarse, alt) {
+        if (view === "arrangement") {
+          if (coarse) {
+            moveNote(direction * (alt ? 12 : 1)); // Shift: the note of the step; with Alt, a whole octave
+          } else {
+            track = Math.min(TRACK_COUNT - 1, Math.max(0, track - direction)); // up goes to the track above
+            cursor = Math.min(cursor, patterns[track]!.length - 1); // this track's pattern may be shorter
+            redraw();
+          }
+          return;
+        }
+        // Positions are fractions of a file, so they mean nothing until one is loaded.
         if (!samples[track]) return;
         engine.send(`track ${track} ${stepCommand(PARAM_TABS[tab]!, paramsOf[track]!, direction, coarse)}`);
       },
@@ -133,6 +212,10 @@ export function App() {
 
     const stopMouse = installMouse(canvas, {
       enabled: () => view === "sample",
+      clickOther(x, y) {
+        const index = view === "arrangement" ? stepAt(x, y, patterns[track]!.length) : null;
+        if (index !== null) toggleStep(index);
+      },
       view: current,
       selectTab,
       toggleLoop() {
@@ -150,6 +233,7 @@ export function App() {
       stopSample();
       stopParams();
       stopPlayhead();
+      stopPattern();
       stopTransport();
       stopKeyboard();
       stopMouse();

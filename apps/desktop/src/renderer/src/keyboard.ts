@@ -25,8 +25,18 @@ export interface EditorControls {
   track(): number;
   /** Moves the selection along the parameter bar; wraps around at both ends. */
   selectTab(step: 1 | -1): void;
-  /** Nudges the selected parameter; `coarse` is the Shift key. */
-  adjust(direction: 1 | -1, coarse: boolean): void;
+  /** Nudges the selected parameter; `coarse` is the Shift key, `alt` the Alt key. */
+  adjust(direction: 1 | -1, coarse: boolean, alt: boolean): void;
+  /** Enter on the Arrangement screen: switches the selected step on or off. */
+  toggleStep(): void;
+  /** R on the Arrangement screen: fills the pattern of the selected track with random notes. */
+  randomize(): void;
+  /** N: picks the next setting of the random generator. */
+  nextGeneratorField(): void;
+  /** , and .: changes the selected generator setting; Shift takes a bigger step. */
+  changeGenerator(direction: 1 | -1, coarse: boolean): void;
+  /** Backspace on the Arrangement screen: switches the whole pattern of the track off. */
+  clearPattern(): void;
   /** Switches between the Sample and the Arrangement screens. */
   toggleView(): void;
   /** Space: starts or stops the whole transport. With `onlyTrack` (Shift+Space), just the selected track. */
@@ -48,14 +58,14 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
   };
 
   const press = (event: KeyboardEvent) => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.metaKey || event.ctrlKey) return;
 
     switch (event.code) {
       // Up and down turn the knob. They repeat while held on purpose.
       case "ArrowUp":
       case "ArrowDown":
         event.preventDefault();
-        editor.adjust(event.code === "ArrowUp" ? 1 : -1, event.shiftKey);
+        editor.adjust(event.code === "ArrowUp" ? 1 : -1, event.shiftKey, event.altKey);
         return;
       // Left and right walk along the button bar, one step per press.
       case "ArrowLeft":
@@ -72,7 +82,23 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
         event.preventDefault(); // would scroll the page
         if (!event.repeat) editor.togglePlay(event.shiftKey);
         return;
+      case "Enter":
+        event.preventDefault();
+        if (!event.repeat) editor.toggleStep();
+        return;
+      // , and . turn the selected setting of the random generator. They repeat while held.
+      case "Comma":
+      case "Period":
+        event.preventDefault();
+        editor.changeGenerator(event.code === "Period" ? 1 : -1, event.shiftKey);
+        return;
+      case "Backspace":
+        event.preventDefault();
+        if (!event.repeat) editor.clearPattern();
+        return;
     }
+
+    if (event.altKey) return; // Alt only means something together with the arrows
 
     // Tempo: the key that is printed "-" or "+", whatever the keyboard layout. Shift moves by ten.
     // Repeats are allowed, so holding the key sweeps the tempo.
@@ -84,6 +110,16 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
     }
 
     if (event.repeat) return;
+
+    if (event.code === "KeyR") {
+      editor.randomize();
+      return;
+    }
+
+    if (event.code === "KeyN") {
+      editor.nextGeneratorField();
+      return;
+    }
 
     if (event.code === "KeyM") {
       editor.toggleMetronome();

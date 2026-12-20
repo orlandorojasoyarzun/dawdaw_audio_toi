@@ -4,8 +4,10 @@ import { SCREEN_H, SCREEN_W } from "./screen/theme.ts";
 
 /** What the mouse can ask of the screen. The window supplies the state and does the work. */
 export interface MouseControls {
-  /** False while another screen is showing: the pointer then does nothing. */
+  /** False while another screen is showing; the editor's markers and buttons are then not in play. */
   enabled(): boolean;
+  /** A click while the editor is not showing, at a point of the 640x360 screen. */
+  clickOther(x: number, y: number): void;
   /** What is on screen right now, for working out what the pointer is over. */
   view(): EditorView;
   selectTab(index: number): void;
@@ -39,8 +41,12 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
   };
 
   const down = (event: PointerEvent) => {
-    if (event.button !== 0 || !controls.enabled()) return;
+    if (event.button !== 0) return;
     const { x, y } = toScreen(event);
+    if (!controls.enabled()) {
+      controls.clickOther(x, y);
+      return;
+    }
     const hit = hitTest(controls.view(), x, y);
     if (!hit) return;
 

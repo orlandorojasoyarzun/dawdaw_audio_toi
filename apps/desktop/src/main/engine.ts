@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 
-import { TRACK_COUNT, type LoadedSample, type SamplerParams, type Transport } from "../shared/sample";
+import { PATTERN_STEPS, TRACK_COUNT, type LoadedSample, type Pattern, type SamplerParams, type Transport } from "../shared/sample";
 
 // The only commands the renderer is allowed to forward to the engine.
 // "load" is deliberately missing: only the main process may tell the engine which file to read.
@@ -9,7 +9,7 @@ import { TRACK_COUNT, type LoadedSample, type SamplerParams, type Transport } fr
 // "tempo" takes 20 to 300 with at most one decimal; the engine clamps it anyway.
 // Everything about one track starts with "track <0-7>"; a bare "noteOff" releases every track.
 const ALLOWED_COMMAND =
-  /^(track [0-7] (noteOn \d{1,3}( \d{1,3})?|noteOff( \d{1,3})?|set (start|end|loopStart|loopEnd|tune|gain|beats) -?\d{1,3}(\.\d{1,4})?|set loop [01])|noteOff|buffer \d{2,4}|tempo \d{2,3}(\.\d)?|transport (play|stop)|metronome (on|off))$/;
+  /^(track [0-7] (noteOn \d{1,3}( \d{1,3})?|noteOff( \d{1,3})?|set (start|end|loopStart|loopEnd|tune|gain|beats) -?\d{1,3}(\.\d{1,4})?|set loop [01]|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?)|clear|length ([1-9]|1[0-6])|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|noteOff|buffer \d{2,4}|tempo \d{2,3}(\.\d)?|transport (play|stop)|metronome (on|off))$/;
 
 /** What the engine reports on its own, without being asked. */
 export interface EngineHandlers {
@@ -20,6 +20,8 @@ export interface EngineHandlers {
   onPlayhead(track: number, positions: number[]): void;
   /** The clock: after every change, and at every beat while it runs. */
   onTransport(transport: Transport): void;
+  /** A track's pattern, after every change to it. */
+  onPattern(track: number, pattern: Pattern): void;
 }
 
 /** Runs the C++ audio engine as a child process and talks to it in text lines over stdio. */
@@ -100,8 +102,8 @@ export class EngineProcess {
     }
 
     if (line.startsWith("transport ")) {
-      // "transport <playing 0|1> <bpm> <bar> <beat> <metronome 0|1>"
-      const match = /^transport ([01]) (\S+) (\d+) (\d+) ([01])$/.exec(line);
+      // "transport <playing 0|1> <bpm> <bar> <beat> <metronome 0|1> <step>"
+      const match = /^transport ([01]) (\S+) (\d+) (\d+) ([01]) (\d+)$/.exec(line);
       if (match && Number.isFinite(Number(match[2]))) {
         this.handlers.onTransport({
           playing: match[1] === "1",
@@ -109,8 +111,20 @@ export class EngineProcess {
           bar: Number(match[3]),
           beat: Number(match[4]),
           metronome: match[5] === "1",
+          step: Number(match[6]),
         });
       }
+      return true;
+    }
+
+    if (line.startsWith("pattern ")) {
+      // "pattern <track> <length> <one entry per step>", each "-" or "<note>/<velocity>"
+      const [, track, length, ...tokens] = line.split(" ");
+      const pattern: Pattern = tokens.map((token) => {
+        const match = /^(\d+)\/(\d+)$/.exec(token);
+        return match ? { note: Number(match[1]), velocity: Number(match[2]) } : null;
+      });
+      if (isTrack(Number(track)) && Number(length) === pattern.length && pattern.length >= 1 && pattern.length <= PATTERN_STEPS) this.handlers.onPattern(Number(track), pattern);
       return true;
     }
 

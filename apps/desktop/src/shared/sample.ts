@@ -34,7 +34,19 @@ export interface Transport {
   bar: number;
   beat: number;
   metronome: boolean;
+  /** Sixteenths since play. A track with a pattern of length L is on step (step % L). */
+  step: number;
 }
 
 export const MIN_BPM = 20;
 export const MAX_BPM = 300;
+
+/** One step of a pattern that is switched on. */
+export interface PatternStep {
+  note: number;
+  velocity: number;
+}
+
+/** What a track plays by itself: up to PATTERN_STEPS sixteenth notes (as many as its length), null for a step that is off. */
+export const PATTERN_STEPS = 16;
+export type Pattern = (PatternStep | null)[];

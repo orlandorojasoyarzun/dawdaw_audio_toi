@@ -1,4 +1,4 @@
-import type { LoadedSample, SamplerParams, Transport } from "../shared/sample";
+import type { LoadedSample, Pattern, SamplerParams, Transport } from "../shared/sample";
 
 export interface DawdawApi {
   platform: NodeJS.Platform;
@@ -14,6 +14,8 @@ export interface DawdawApi {
     onParams(callback: (track: number, params: SamplerParams) => void): () => void;
     /** Called about 50 times a second while notes sound, with each note's position (0..1) in the sample of a track. */
     onPlayhead(callback: (track: number, positions: number[]) => void): () => void;
+    /** Called with a track's pattern (16 steps, null = off) after every change to it. */
+    onPattern(callback: (track: number, pattern: Pattern) => void): () => void;
     /** Called with the clock (tempo, bar, beat, running) after every change and at every beat while it runs. */
     onTransport(callback: (transport: Transport) => void): () => void;
   };

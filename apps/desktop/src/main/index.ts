@@ -49,6 +49,7 @@ void app.whenReady().then(() => {
     onParams: (track, params) => toWindows("engine:params", track, params),
     onPlayhead: (track, positions) => toWindows("engine:playhead", track, positions),
     onTransport: (transport) => toWindows("engine:transport", transport),
+    onPattern: (track, pattern) => toWindows("engine:pattern", track, pattern),
   });
   engine.start();
   app.on("before-quit", () => engine.stop());
