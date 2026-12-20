@@ -1,7 +1,8 @@
 #include <tracktion_engine/tracktion_engine.h>
 
-#include "Sampler.h"
+#include "Mixer.h"
 
+#include <array>
 #include <iomanip>
 #include <atomic>
 #include <iostream>
@@ -59,17 +60,17 @@ juce::String setBufferSize (juce::AudioDeviceManager& audioDevices, int samples)
     return audioDevices.setAudioDeviceSetup (setup, true);
 }
 
-// Event lines the UI listens for, printed after a successful load:
-//   sample <seconds> <sample rate> <channels> <file name, may contain spaces>
-//   peaks <N> <N lowest values> <N highest values>      (each -127..127)
-void printLoadedSample (const Sampler::LoadedSample& loaded)
+// Event lines the UI listens for, printed after a successful load. `track` is 0-based:
+//   sample <track> <seconds> <sample rate> <channels> <file name, may contain spaces>
+//   peaks <track> <N> <N lowest values> <N highest values>      (each -127..127)
+void printLoadedSample (int track, const Track::LoadedSample& loaded)
 {
     std::ostringstream info;
-    info << "sample " << std::fixed << std::setprecision (3) << loaded.seconds << ' '
+    info << "sample " << track << ' ' << std::fixed << std::setprecision (3) << loaded.seconds << ' '
          << std::setprecision (0) << loaded.sampleRate << ' ' << loaded.channels << ' '
          << loaded.name << '\n';
 
-    info << "peaks " << loaded.peaks.min.size();
+    info << "peaks " << track << ' ' << loaded.peaks.min.size();
     for (const int v : loaded.peaks.min)
         info << ' ' << v;
     for (const int v : loaded.peaks.max)
@@ -79,16 +80,26 @@ void printLoadedSample (const Sampler::LoadedSample& loaded)
 }
 
 // The current knob values, sent after every change and after every load so the UI can show them:
-//   params <start> <end> <loopStart> <loopEnd> <loop 0|1> <tune in semitones> <gain in dB>
-void printParams (const SampleParams& params)
+//   params <track> <start> <end> <loopStart> <loopEnd> <loop 0|1> <tune in semitones> <gain in dB>
+void printParams (int track, const SampleParams& params)
 {
     std::ostringstream out;
-    out << "params " << std::fixed << std::setprecision (4)
+    out << "params " << track << ' ' << std::fixed << std::setprecision (4)
         << params.start.load() << ' ' << params.end.load() << ' '
         << params.loopStart.load() << ' ' << params.loopEnd.load() << ' '
         << (params.loop.load() ? 1 : 0) << ' '
         << std::setprecision (2) << params.tune.load() << ' ' << params.gainDb.load();
     emit (out.str());
+}
+
+// The clock, sent after every transport change and, while it runs, at every beat:
+//   transport <playing 0|1> <bpm> <bar> <beat> <metronome 0|1>      (bar and beat count from 1, 4/4)
+std::string transportLine (const TransportState& state)
+{
+    std::ostringstream out;
+    out << "transport " << (state.playing ? 1 : 0) << ' ' << std::fixed << std::setprecision (1) << state.bpm
+        << ' ' << state.bar << ' ' << state.beat << ' ' << (state.metronome ? 1 : 0);
+    return out.str();
 }
 
 // Reads an optional integer argument, e.g. the "60" in "noteOn 60". Keeps `value` if absent.
@@ -100,15 +111,15 @@ bool readOptionalInt (std::istringstream& in, int& value)
     return static_cast<bool> (in >> value);
 }
 
-// Tells the UI where each sounding note is in the sample, about 50 times a second:
-//   playhead <count> <position 0..1 for each sounding voice>
-// One extra line with count 0 is sent when the last voice stops, so the UI can clear its cursors.
+// Tells the UI where each sounding note is in its sample, about 50 times a second:
+//   playhead <track> <count> <position 0..1 for each sounding voice>
+// One extra line with count 0 is sent when a track's last voice stops, so the UI can clear its cursors.
 // Off until asked with "playhead on": 50 lines a second would bury the prompt of anyone typing by hand.
 class PlayheadReporter : public juce::Thread
 {
 public:
-    explicit PlayheadReporter (const Sampler& samplerToWatch)
-        : juce::Thread ("playhead"), sampler (samplerToWatch)
+    explicit PlayheadReporter (const Mixer& mixerToWatch)
+        : juce::Thread ("playhead"), mixer (mixerToWatch)
     {
         startThread();
     }
@@ -119,45 +130,64 @@ public:
 
     void run() override
     {
-        bool wasSounding = false;
+        std::array<bool, Mixer::numTracks> wasSounding {};
+        std::string lastTransport;
 
         while (! threadShouldExit())
         {
             if (! enabled.load())
             {
-                wasSounding = false;
+                wasSounding.fill (false);
                 wait (20);
                 continue;
             }
 
-            const auto positions = sampler.playbackPositions();
-
-            if (! positions.empty() || wasSounding)
+            for (int t = 0; t < Mixer::numTracks; ++t)
             {
-                std::ostringstream line;
-                line << "playhead " << positions.size() << std::fixed << std::setprecision (4);
-                for (const float p : positions)
-                    line << ' ' << p;
-                emit (line.str());
+                const auto positions = mixer.track (t).playbackPositions();
+                auto& was = wasSounding[static_cast<size_t> (t)];
+
+                if (! positions.empty() || was)
+                {
+                    std::ostringstream line;
+                    line << "playhead " << t << ' ' << positions.size() << std::fixed << std::setprecision (4);
+                    for (const float p : positions)
+                        line << ' ' << p;
+                    emit (line.str());
+                }
+
+                was = ! positions.empty();
             }
 
-            wasSounding = ! positions.empty();
+            // Only when something changed: that is once per beat while playing, not 50 lines a second.
+            if (const auto line = transportLine (mixer.transportState()); line != lastTransport)
+            {
+                lastTransport = line;
+                emit (line);
+            }
+
             wait (20);
         }
     }
 
 private:
-    const Sampler& sampler;
+    const Mixer& mixer;
     std::atomic<bool> enabled { false };
 };
 } // namespace
 
 // Commands arrive as one text line each on stdin:
-//   load <path to an audio file>
-//   set <start|end|loopStart|loopEnd|tune|gain|loop> <number>
+// Commands for one track start with "track <0-7>":
+//   track <n> load <path to an audio file>
+//   track <n> set <start|end|loopStart|loopEnd|tune|gain|loop> <number>
 //        positions are 0..1 of the file, tune is in semitones, gain in dB, loop is 0 or 1
-//   noteOn <note 0-127> [velocity 1-127]      noteOff [note]   (no note = release everything)
-//   playhead <on|off>                         where each note is in the sample, ~50 lines/s (off by default)
+//   track <n> noteOn <note 0-127> [velocity 1-127]      track <n> noteOff [note]   (no note = release the track)
+// Global commands:
+//   noteOff                                   release every note on every track
+//   playhead <on|off>                         where each note is in its sample, ~50 lines/s (off by default)
+//   tempo <bpm>                               20 to 300
+//   transport <play|stop>                     play starts every track that has a sample, all at the same sample
+//   metronome <on|off>                        a click on every beat while the transport runs
 //   buffer <samples>                          quit
 // Every command is answered with one line on stdout: "ok ..." or "error <reason>".
 int main()
@@ -175,13 +205,13 @@ int main()
         return 1;
     }
 
-    Sampler sampler;
-    audioDevices.addAudioCallback (&sampler);
+    Mixer mixer;
+    audioDevices.addAudioCallback (&mixer);
 
     printDeviceInfo (*audioDevices.getCurrentAudioDevice());
     emit ("ready");
 
-    PlayheadReporter playheads (sampler);
+    PlayheadReporter playheads (mixer);
 
     std::string line;
     while (std::getline (std::cin, line)) // returns false when stdin closes
@@ -193,20 +223,42 @@ int main()
         if (command.empty())
             continue;
 
+        // "track <n> <command> ..." aims a command at one track; the rest of the line is read as usual.
+        Track* track = nullptr;
+        int trackIndex = -1;
+        if (command == "track")
+        {
+            if (! (in >> trackIndex) || trackIndex < 0 || trackIndex >= Mixer::numTracks)
+            {
+                emit ("error track must be a number from 0 to " + std::to_string (Mixer::numTracks - 1));
+                continue;
+            }
+            track = &mixer.track (trackIndex);
+            command.clear();
+            in >> command;
+        }
+
+        const bool needsTrack = command == "load" || command == "set" || command == "noteOn";
+        if (needsTrack && track == nullptr)
+        {
+            emit ("error " + command + " needs a track: track <0-" + std::to_string (Mixer::numTracks - 1) + "> " + command);
+            continue;
+        }
+
         if (command == "load")
         {
             std::string path;
             std::getline (in >> std::ws, path); // the rest of the line, spaces included
 
-            Sampler::LoadedSample loaded;
-            if (const auto error = sampler.load (juce::File (path), loaded); error.isNotEmpty())
+            Track::LoadedSample loaded;
+            if (const auto error = track->load (juce::File (path), loaded); error.isNotEmpty())
             {
                 emit ("error " + error.toStdString());
             }
             else
             {
-                printLoadedSample (loaded);
-                printParams (sampler.parameters());
+                printLoadedSample (trackIndex, loaded);
+                printParams (trackIndex, track->parameters());
 
                 std::ostringstream reply;
                 reply << "ok loaded " << loaded.name.toStdString();
@@ -226,13 +278,13 @@ int main()
             {
                 emit ("error set expects a name and a number");
             }
-            else if (const auto error = sampler.parameters().set (name, value, applied); error.isNotEmpty())
+            else if (const auto error = track->parameters().set (name, value, applied); error.isNotEmpty())
             {
                 emit ("error " + error.toStdString());
             }
             else
             {
-                printParams (sampler.parameters());
+                printParams (trackIndex, track->parameters());
                 std::ostringstream reply;
                 reply << "ok " << name << ' ' << applied; // the value after clamping, not the one asked for
                 emit (reply.str());
@@ -248,7 +300,7 @@ int main()
             }
             else
             {
-                sampler.noteOn (juce::jlimit (0, 127, note), juce::jlimit (1, 127, velocity));
+                track->noteOn (juce::jlimit (0, 127, note), juce::jlimit (1, 127, velocity));
                 emit ("ok");
             }
         }
@@ -259,12 +311,18 @@ int main()
             {
                 emit ("error noteOff expects a number");
             }
+            else if (note >= 0 && track == nullptr)
+            {
+                emit ("error noteOff with a note needs a track");
+            }
             else
             {
-                if (note < 0)
-                    sampler.allNotesOff();
+                if (note >= 0)
+                    track->noteOff (juce::jlimit (0, 127, note));
+                else if (track != nullptr)
+                    track->allNotesOff();
                 else
-                    sampler.noteOff (juce::jlimit (0, 127, note));
+                    mixer.allNotesOff();
                 emit ("ok");
             }
         }
@@ -281,6 +339,53 @@ int main()
             {
                 playheads.setEnabled (state == "on");
                 emit ("ok playhead " + state);
+            }
+        }
+        else if (command == "tempo")
+        {
+            double bpm = 0.0;
+            if (! (in >> bpm))
+            {
+                emit ("error tempo expects a number");
+            }
+            else
+            {
+                std::ostringstream reply;
+                reply << "ok tempo " << mixer.setTempo (bpm); // the value after clamping
+                emit (reply.str());
+            }
+        }
+        else if (command == "transport")
+        {
+            std::string state;
+            in >> state;
+
+            if (state != "play" && state != "stop")
+            {
+                emit ("error transport expects play or stop");
+            }
+            else
+            {
+                if (state == "play")
+                    mixer.play();
+                else
+                    mixer.stop();
+                emit ("ok transport " + state);
+            }
+        }
+        else if (command == "metronome")
+        {
+            std::string state;
+            in >> state;
+
+            if (state != "on" && state != "off")
+            {
+                emit ("error metronome expects on or off");
+            }
+            else
+            {
+                mixer.setMetronome (state == "on");
+                emit ("ok metronome " + state);
             }
         }
         else if (command == "buffer")
@@ -306,8 +411,8 @@ int main()
         }
     }
 
-    sampler.allNotesOff();
+    mixer.allNotesOff();
     juce::Thread::sleep (300); // let the release tails finish before removing the callback
-    audioDevices.removeAudioCallback (&sampler);
+    audioDevices.removeAudioCallback (&mixer);
     return 0;
 }

@@ -8,21 +8,23 @@
 #include "SampleParams.h"
 #include "SampleVoice.h"
 
+#include <atomic>
 #include <memory>
 #include <vector>
 
-/** Plays one loaded sample on every key, pitched by the note, with several notes at once. */
-class Sampler : public juce::AudioIODeviceCallback
+/** One track: a sample played on every key, pitched by the note, with several notes at once.
+    A track does not talk to the sound card; the Mixer asks each track to add its sound to the output. */
+class Track
 {
 public:
-    Sampler()
+    Track()
     {
         formats.registerBasicFormats();
         for (int i = 0; i < numVoices; ++i)
             synth.addVoice (new SampleVoice (params));
     }
 
-    /** The sampler's knobs. Change them from the command thread; the voices follow. */
+    /** The track's knobs. Change them from the command thread; the voices follow. */
     SampleParams& parameters() { return params; }
     const SampleParams& parameters() const { return params; }
 
@@ -56,6 +58,7 @@ public:
         params.resetRegion(); // start/end/loop points of the previous file mean nothing here
         synth.clearSounds();
         synth.addSound (sound);
+        loaded_.store (true);
 
         // Everything the UI is told is about the part that was kept (at most maxSampleSeconds),
         // so that the waveform, the times and the 0..1 positions all mean the same stretch of audio.
@@ -98,35 +101,34 @@ public:
         return positions;
     }
 
-    void audioDeviceAboutToStart (juce::AudioIODevice* device) override
+    /** True once a file has been loaded into this track. Safe to call from any thread. */
+    bool hasSample() const { return loaded_.load(); }
+
+    /** Starts a note inside the block that is about to render, `offset` samples from its start.
+        Audio thread only (the Mixer calls it): this is how the transport gets sample-exact starts. */
+    void triggerAt (int note, int velocity, int offset)
     {
-        const auto rate = device->getCurrentSampleRate();
-        synth.setCurrentPlaybackSampleRate (rate);
-        midi.reset (rate);
+        triggers.addEvent (juce::MidiMessage::noteOn (1, note, static_cast<juce::uint8> (velocity)), offset);
     }
 
-    void audioDeviceStopped() override {}
-
-    // Runs on the audio thread, once per buffer. No allocation, no printing in here.
-    void audioDeviceIOCallbackWithContext (const float* const*, int,
-                                           float* const* output, int numOutputChannels,
-                                           int numSamples,
-                                           const juce::AudioIODeviceCallbackContext&) override
+    /** Call before audio starts, and again whenever the sample rate changes. Not from the audio thread. */
+    void prepare (double sampleRate)
     {
-        for (int ch = 0; ch < numOutputChannels; ++ch)
-            if (output[ch] != nullptr)
-                juce::FloatVectorOperations::clear (output[ch], numSamples);
+        synth.setCurrentPlaybackSampleRate (sampleRate);
+        midi.reset (sampleRate);
+        incomingMidi.ensureSize (4096); // so that adding events in the audio callback does not allocate
+        triggers.ensureSize (256);
+    }
 
-        // Render into the first two output channels (stereo); the rest stay silent.
-        if (numOutputChannels < 2 || output[0] == nullptr || output[1] == nullptr)
-            return;
-
-        juce::AudioBuffer<float> stereo (const_cast<float**> (output), 2, numSamples);
-
+    /** Adds `numSamples` of this track's sound to `output` (stereo). Runs on the audio thread:
+        no allocation, no printing in here. */
+    void addNextBlock (juce::AudioBuffer<float>& output, int numSamples)
+    {
         incomingMidi.clear();
         midi.removeNextBlockOfMessages (incomingMidi, numSamples);
-        synth.renderNextBlock (stereo, incomingMidi, 0, numSamples);
-        stereo.applyGain (masterGain);
+        incomingMidi.addEvents (triggers, 0, numSamples, 0);
+        triggers.clear();
+        synth.renderNextBlock (output, incomingMidi, 0, numSamples); // adds to what is already there
     }
 
 private:
@@ -141,11 +143,12 @@ private:
     static constexpr int numVoices = 16;
     static constexpr int rootNote = 60;
     static constexpr double maxSampleSeconds = 60.0;
-    static constexpr float masterGain = 0.4f;        // headroom for several voices; will become a parameter
 
     SampleParams params; // declared before the synth: the voices keep a reference to it
     juce::AudioFormatManager formats;
     juce::Synthesiser synth;
     juce::MidiMessageCollector midi;
     juce::MidiBuffer incomingMidi;
+    juce::MidiBuffer triggers; // audio thread only: notes the transport starts at an exact sample
+    std::atomic<bool> loaded_ { false };
 };
