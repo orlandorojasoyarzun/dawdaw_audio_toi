@@ -94,6 +94,14 @@ public:
     void setMuted (int index, bool mute) { muted[static_cast<size_t> (index)].store (mute); }
     bool isMuted (int index) const { return muted[static_cast<size_t> (index)].load(); }
 
+    /** While any track is in solo, only the tracks in solo are heard. */
+    void setSolo (int index, bool solo) { soloed[static_cast<size_t> (index)].store (solo); }
+    bool isSolo (int index) const { return soloed[static_cast<size_t> (index)].load(); }
+
+    /** The loudest sample (0..1, after the faders) a track played since the last call; the master is `numTracks`.
+        Meant for one reader: the thread that reports levels to the UI. */
+    float takePeak (int index) { return peaks[static_cast<size_t> (index)].exchange (0.0f); }
+
     float setMasterVolume (double db)
     {
         const auto applied = juce::jlimit (minVolumeDb, maxVolumeDb, static_cast<float> (db));
@@ -173,14 +181,20 @@ public:
         // ramp over the block, so turning a fader never clicks.
         if (numSamples <= scratch.getNumSamples())
         {
+            bool anySolo = false;
+            for (const auto& s : soloed)
+                anySolo = anySolo || s.load();
+
             for (size_t i = 0; i < tracks.size(); ++i)
             {
                 scratch.clear (0, numSamples);
                 tracks[i]->addNextBlock (scratch, numSamples);
 
-                const float target = muted[i].load() ? 0.0f : toGain (volumeDb[i].load());
+                const bool silent = muted[i].load() || (anySolo && ! soloed[i].load());
+                const float target = silent ? 0.0f : toGain (volumeDb[i].load());
                 scratch.applyGainRamp (0, numSamples, lastGain[i], target);
                 lastGain[i] = target;
+                notePeak (i, scratch.getMagnitude (0, numSamples));
 
                 for (int ch = 0; ch < 2; ++ch)
                     stereo.addFrom (ch, 0, scratch, ch, 0, numSamples);
@@ -190,6 +204,7 @@ public:
         const float masterTarget = masterGain * toGain (masterDb.load());
         stereo.applyGainRamp (0, numSamples, lastMasterGain, masterTarget);
         lastMasterGain = masterTarget;
+        notePeak (numTracks, stereo.getMagnitude (0, numSamples));
 
         if (running)
             mixClickAndAdvance (stereo, numSamples);
@@ -293,6 +308,13 @@ private:
 
     static constexpr int maxBlock = 8192; // the largest buffer the engine accepts is 4096
 
+    // Only the audio thread writes a peak, and the reporter thread clears it, so keeping the larger value is enough.
+    void notePeak (size_t index, float value)
+    {
+        if (value > peaks[index].load())
+            peaks[index].store (value);
+    }
+
     static float toGain (float db) { return db <= minVolumeDb ? 0.0f : std::pow (10.0f, db / 20.0f); }
 
     static constexpr float masterGain = 0.4f; // headroom for several voices and tracks; will become a parameter
@@ -311,6 +333,8 @@ private:
     std::atomic<double> beatsPlayed { 0.0 };
     std::array<std::atomic<float>, numTracks> volumeDb {}; // 0 dB
     std::array<std::atomic<bool>, numTracks> muted {};
+    std::array<std::atomic<bool>, numTracks> soloed {};
+    std::array<std::atomic<float>, numTracks + 1> peaks {}; // the tracks, then the master
     std::atomic<float> masterDb { 0.0f };
     static_assert (std::atomic<double>::is_always_lock_free);
 

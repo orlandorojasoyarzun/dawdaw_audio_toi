@@ -124,13 +124,13 @@ void printPattern (int track, const Pattern& pattern)
 }
 
 // A channel strip, sent after every change to it, and the master after every change to it:
-//   channel <track> <volume in dB> <muted 0|1>
+//   channel <track> <volume in dB> <muted 0|1> <solo 0|1>
 //   master <volume in dB>
 void printChannel (int track, const Mixer& mixer)
 {
     std::ostringstream out;
     out << "channel " << track << ' ' << std::fixed << std::setprecision (1) << mixer.volume (track) << ' '
-        << (mixer.isMuted (track) ? 1 : 0);
+        << (mixer.isMuted (track) ? 1 : 0) << ' ' << (mixer.isSolo (track) ? 1 : 0);
     emit (out.str());
 }
 
@@ -152,12 +152,13 @@ bool readOptionalInt (std::istringstream& in, int& value)
 
 // Tells the UI where each sounding note is in its sample, about 50 times a second:
 //   playhead <track> <count> <position 0..1 for each sounding voice>
+// Also sent from here, while enabled: the meters, "levels <dB of each track> <dB of the master>", whole dB, -60 = silence.
 // One extra line with count 0 is sent when a track's last voice stops, so the UI can clear its cursors.
 // Off until asked with "playhead on": 50 lines a second would bury the prompt of anyone typing by hand.
 class PlayheadReporter : public juce::Thread
 {
 public:
-    explicit PlayheadReporter (const Mixer& mixerToWatch)
+    explicit PlayheadReporter (Mixer& mixerToWatch)
         : juce::Thread ("playhead"), mixer (mixerToWatch)
     {
         startThread();
@@ -171,6 +172,9 @@ public:
     {
         std::array<bool, Mixer::numTracks> wasSounding {};
         std::string lastTransport;
+        std::array<float, Mixer::numTracks + 1> levels {};
+        levels.fill (minLevelDb);
+        std::string lastLevels;
 
         while (! threadShouldExit())
         {
@@ -198,6 +202,24 @@ public:
                 was = ! positions.empty();
             }
 
+            // The meters: the loudest point of each track since the last look, in dB, falling 1 dB per look
+            // (50 dB a second) so the eye can follow. Only sent when a number changed, so silence costs nothing.
+            std::ostringstream meters;
+            meters << "levels";
+            for (int i = 0; i <= Mixer::numTracks; ++i)
+            {
+                const float peak = mixer.takePeak (i);
+                const float db = peak > 0.0f ? juce::Decibels::gainToDecibels (peak, minLevelDb) : minLevelDb;
+                auto& level = levels[static_cast<size_t> (i)];
+                level = std::max (db, level - 1.0f);
+                meters << ' ' << static_cast<int> (std::lround (level));
+            }
+            if (const auto line = meters.str(); line != lastLevels)
+            {
+                lastLevels = line;
+                emit (line);
+            }
+
             // Only when something changed: that is once per beat while playing, not 50 lines a second.
             if (const auto line = transportLine (mixer.transportState()); line != lastTransport)
             {
@@ -210,7 +232,8 @@ public:
     }
 
 private:
-    const Mixer& mixer;
+    static constexpr float minLevelDb = -60.0f;
+    Mixer& mixer;
     std::atomic<bool> enabled { false };
 };
 } // namespace
@@ -219,6 +242,7 @@ private:
 // Commands for one track start with "track <0-7>":
 //   track <n> load <path to an audio file>
 //   track <n> volume <dB>                                   the track's fader: -60 (silence) to +6, 0 = unchanged
+//   track <n> solo <on|off>                                 while any track is in solo, only those are heard
 //   track <n> mute <on|off>                                 a muted track keeps running, silently
 //   master volume <dB>                                      the master fader, same range
 //   track <n> unload                                        empty the track (answers "unloaded <n>")
@@ -290,7 +314,7 @@ int main()
             in >> command;
         }
 
-        const bool needsTrack = command == "load" || command == "unload" || command == "volume" || command == "mute" || command == "set" || command == "noteOn" || command == "step" || command == "clear" || command == "random" || command == "length";
+        const bool needsTrack = command == "load" || command == "unload" || command == "volume" || command == "mute" || command == "solo" || command == "set" || command == "noteOn" || command == "step" || command == "clear" || command == "random" || command == "length";
         if (needsTrack && track == nullptr)
         {
             emit ("error " + command + " needs a track: track <0-" + std::to_string (Mixer::numTracks - 1) + "> " + command);
@@ -347,6 +371,21 @@ int main()
                 mixer.setMuted (trackIndex, state == "on");
                 printChannel (trackIndex, mixer);
                 emit ("ok mute " + state);
+            }
+        }
+        else if (command == "solo")
+        {
+            std::string state;
+            in >> state;
+            if (state != "on" && state != "off")
+            {
+                emit ("error solo expects on or off");
+            }
+            else
+            {
+                mixer.setSolo (trackIndex, state == "on");
+                printChannel (trackIndex, mixer);
+                emit ("ok solo " + state);
             }
         }
         else if (command == "master")
