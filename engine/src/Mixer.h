@@ -4,11 +4,13 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 
 #include "Track.h"
+#include "TransportClock.h"
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <cmath>
+#include <memory>
+#include <vector>
 
 /** Where the transport is, for the UI. Bars and beats count from 1, in 4/4. */
 struct TransportState
@@ -30,14 +32,20 @@ public:
     static constexpr double maxBpm = 300.0;
     static constexpr int beatsPerBar = 4;
 
+    Mixer()
+    {
+        for (int i = 0; i < numTracks; ++i)
+            tracks.push_back (std::make_unique<Track> (clock)); // every voice reads the tempo from the clock
+    }
+
     /** `index` must be 0..numTracks-1. */
-    Track& track (int index) { return tracks[static_cast<size_t> (index)]; }
-    const Track& track (int index) const { return tracks[static_cast<size_t> (index)]; }
+    Track& track (int index) { return *tracks[static_cast<size_t> (index)]; }
+    const Track& track (int index) const { return *tracks[static_cast<size_t> (index)]; }
 
     void allNotesOff()
     {
         for (auto& t : tracks)
-            t.allNotesOff();
+            t->allNotesOff();
     }
 
     // --- Transport. Call from the command thread; the audio thread follows. ---
@@ -46,7 +54,7 @@ public:
     double setTempo (double bpm)
     {
         bpm = juce::jlimit (minBpm, maxBpm, bpm);
-        tempo.store (bpm);
+        clock.requestedBpm.store (bpm);
         return bpm;
     }
 
@@ -67,7 +75,7 @@ public:
     {
         TransportState state;
         state.playing = playingFlag.load();
-        state.bpm = tempo.load();
+        state.bpm = clock.requestedBpm.load();
         state.metronome = metronomeOn.load();
         const auto beats = static_cast<long long> (std::floor (beatsPlayed.load()));
         state.bar = static_cast<int> (beats / beatsPerBar) + 1;
@@ -79,7 +87,7 @@ public:
     {
         sampleRate = device->getCurrentSampleRate();
         for (auto& t : tracks)
-            t.prepare (sampleRate);
+            t->prepare (sampleRate);
     }
 
     void audioDeviceStopped() override {}
@@ -100,6 +108,9 @@ public:
 
         juce::AudioBuffer<float> stereo (const_cast<float**> (output), 2, numSamples);
 
+        // One tempo for the whole block, for the clock and for every voice alike.
+        clock.blockBpm = clock.requestedBpm.load();
+
         if (stopRequested.exchange (false))
         {
             running = false;
@@ -114,12 +125,12 @@ public:
             lastBeat = -1;
             playingFlag.store (true);
             for (auto& t : tracks)
-                if (t.hasSample())
-                    t.triggerAt (startNote, startVelocity, 0);
+                if (t->hasSample())
+                    t->triggerAt (startNote, startVelocity, 0);
         }
 
         for (auto& t : tracks)
-            t.addNextBlock (stereo, numSamples);
+            t->addNextBlock (stereo, numSamples);
 
         stereo.applyGain (masterGain);
 
@@ -131,7 +142,7 @@ private:
     // Moves the clock on by one block and mixes the metronome click in at the exact sample of each beat.
     void advanceClock (juce::AudioBuffer<float>& stereo, int numSamples)
     {
-        const double beatsPerSample = tempo.load() / (60.0 * sampleRate); // read once per block
+        const double beatsPerSample = clock.blockBpm / (60.0 * sampleRate);
         const bool clickOn = metronomeOn.load();
         float* left = stereo.getWritePointer (0);
         float* right = stereo.getWritePointer (1);
@@ -177,16 +188,15 @@ private:
     static constexpr int startNote = 60;      // middle C: plays the file at its original pitch
     static constexpr int startVelocity = 100;
 
-    std::array<Track, numTracks> tracks;
+    TransportClock clock; // declared before the tracks: their voices keep a reference to it
+    std::vector<std::unique_ptr<Track>> tracks;
 
     // Shared with the command thread.
-    std::atomic<double> tempo { 120.0 };
     std::atomic<bool> playRequested { false };
     std::atomic<bool> stopRequested { false };
     std::atomic<bool> metronomeOn { false };
     std::atomic<bool> playingFlag { false };
     std::atomic<double> beatsPlayed { 0.0 };
-    static_assert (std::atomic<double>::is_always_lock_free);
 
     // Audio thread only.
     double sampleRate = 44100.0;

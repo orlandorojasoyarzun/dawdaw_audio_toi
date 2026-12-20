@@ -7,6 +7,7 @@
 #include "Peaks.h"
 #include "SampleParams.h"
 #include "SampleVoice.h"
+#include "TransportClock.h"
 
 #include <atomic>
 #include <memory>
@@ -17,11 +18,11 @@
 class Track
 {
 public:
-    Track()
+    explicit Track (const TransportClock& clock)
     {
         formats.registerBasicFormats();
         for (int i = 0; i < numVoices; ++i)
-            synth.addVoice (new SampleVoice (params));
+            synth.addVoice (new SampleVoice (params, clock));
     }
 
     /** The track's knobs. Change them from the command thread; the voices follow. */

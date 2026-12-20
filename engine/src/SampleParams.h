@@ -18,12 +18,18 @@ struct SampleParams
     std::atomic<bool> loop { false };
     std::atomic<float> tune { 0.0f };      // semitones, fractions allowed (0.5 = 50 cents)
     std::atomic<float> gainDb { 0.0f };
+    // How many beats the part between start and end lasts. 0 = off: the sample plays at its own speed.
+    // Above 0 the speed follows the tempo, so that part always lasts exactly that many beats (re-pitch:
+    // the tone moves with the speed). Whole loops of 4 or 8 beats then stay together on the grid.
+    std::atomic<float> beats { 0.0f };
 
     // Two points can never touch: a region of zero length would stop the loop or the note.
     static constexpr float minRegion = 0.0005f;
     static constexpr float maxTune = 48.0f;
     static constexpr float minGainDb = -60.0f;
     static constexpr float maxGainDb = 12.0f;
+    static constexpr float minBeats = 0.25f;
+    static constexpr float maxBeats = 256.0f;
 
     /** Sets one parameter by name. Returns an error message, or an empty string on success.
         `applied` is the value actually stored: out-of-range values are clamped, not rejected.
@@ -38,6 +44,7 @@ struct SampleParams
         if (name == "loopEnd")        return store (loopEnd, juce::jlimit (loopStart.load() + minRegion, 1.0f, v), applied);
         if (name == "tune")           return store (tune, juce::jlimit (-maxTune, maxTune, v), applied);
         if (name == "gain")           return store (gainDb, juce::jlimit (minGainDb, maxGainDb, v), applied);
+        if (name == "beats")          return store (beats, v <= 0.0f ? 0.0f : juce::jlimit (minBeats, maxBeats, v), applied);
 
         if (name == "loop")
         {
@@ -65,13 +72,14 @@ struct SampleParams
         }
     }
 
-    /** A new file has new positions; tune, gain and the loop switch stay as the user left them. */
+    /** A new file has new positions and its own length in beats; tune, gain and the loop switch stay as the user left them. */
     void resetRegion()
     {
         start.store (0.0f);
         end.store (1.0f);
         loopStart.store (0.0f);
         loopEnd.store (1.0f);
+        beats.store (0.0f); // a length in beats belongs to one file
     }
 
 private:

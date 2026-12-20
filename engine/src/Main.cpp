@@ -80,7 +80,7 @@ void printLoadedSample (int track, const Track::LoadedSample& loaded)
 }
 
 // The current knob values, sent after every change and after every load so the UI can show them:
-//   params <track> <start> <end> <loopStart> <loopEnd> <loop 0|1> <tune in semitones> <gain in dB>
+//   params <track> <start> <end> <loopStart> <loopEnd> <loop 0|1> <tune in semitones> <gain in dB> <beats, 0 = off>
 void printParams (int track, const SampleParams& params)
 {
     std::ostringstream out;
@@ -88,7 +88,7 @@ void printParams (int track, const SampleParams& params)
         << params.start.load() << ' ' << params.end.load() << ' '
         << params.loopStart.load() << ' ' << params.loopEnd.load() << ' '
         << (params.loop.load() ? 1 : 0) << ' '
-        << std::setprecision (2) << params.tune.load() << ' ' << params.gainDb.load();
+        << std::setprecision (2) << params.tune.load() << ' ' << params.gainDb.load() << ' ' << params.beats.load();
     emit (out.str());
 }
 
@@ -179,8 +179,9 @@ private:
 // Commands arrive as one text line each on stdin:
 // Commands for one track start with "track <0-7>":
 //   track <n> load <path to an audio file>
-//   track <n> set <start|end|loopStart|loopEnd|tune|gain|loop> <number>
-//        positions are 0..1 of the file, tune is in semitones, gain in dB, loop is 0 or 1
+//   track <n> set <start|end|loopStart|loopEnd|tune|gain|loop|beats> <number>
+//        positions are 0..1 of the file, tune is in semitones, gain in dB, loop is 0 or 1,
+//        beats is how many beats start..end lasts (0 = off: the sample keeps its own speed)
 //   track <n> noteOn <note 0-127> [velocity 1-127]      track <n> noteOff [note]   (no note = release the track)
 // Global commands:
 //   noteOff                                   release every note on every track

@@ -4,6 +4,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include "SampleParams.h"
+#include "TransportClock.h"
 
 #include <algorithm>
 #include <atomic>
@@ -35,7 +36,8 @@ public:
 class SampleVoice : public juce::SynthesiserVoice
 {
 public:
-    explicit SampleVoice (const SampleParams& paramsToUse) : params (paramsToUse) {}
+    SampleVoice (const SampleParams& paramsToUse, const TransportClock& clockToUse)
+        : params (paramsToUse), clock (clockToUse) {}
 
     bool canPlaySound (juce::SynthesiserSound* sound) override
     {
@@ -92,9 +94,19 @@ public:
         const bool looping = params.loop.load();
         const double stopFrame = looping ? loopEndFrame : endFrame;
 
-        // How many source samples to advance per output sample: one octave up = twice as fast.
-        const double pitchRatio = std::pow (2.0, (semitonesFromRoot + params.tune.load()) / 12.0)
-                                * sample->sourceSampleRate / getSampleRate();
+        // How many source samples to advance per output sample, before the note's pitch is applied.
+        // Free: the file's own speed. With BEATS set: the part from start to end must last exactly
+        // that many beats at the tempo of this block, so the speed follows the tempo.
+        double baseRatio = sample->sourceSampleRate / getSampleRate();
+        if (const float beats = params.beats.load(); beats > 0.0f)
+        {
+            const double sourceFramesPerBeat = (endFrame - params.start.load() * static_cast<double> (length)) / beats;
+            const double outputFramesPerBeat = 60.0 * getSampleRate() / clock.blockBpm;
+            baseRatio = sourceFramesPerBeat / outputFramesPerBeat;
+        }
+
+        // One octave up = twice as fast. At the root note with no tune this factor is exactly 1.
+        const double pitchRatio = std::pow (2.0, (semitonesFromRoot + params.tune.load()) / 12.0) * baseRatio;
         const float blockGain = noteVelocity * juce::Decibels::decibelsToGain (params.gainDb.load());
 
         const float* left = sample->data.getReadPointer (0);
@@ -157,6 +169,7 @@ private:
     static constexpr float releaseSeconds = 0.08f; // long enough to avoid a click on note-off
 
     const SampleParams& params;
+    const TransportClock& clock;
     juce::ADSR adsr;
     double sourcePosition = 0.0;
     int semitonesFromRoot = 0;
