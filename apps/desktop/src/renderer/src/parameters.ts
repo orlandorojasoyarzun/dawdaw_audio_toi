@@ -34,7 +34,8 @@ export const PARAM_TABS: readonly ParamTab[] = [
   { label: "TUNE", engineName: "tune", kind: "semitones", fine: 0.1, coarse: 1, read: (p) => p.tune },
   { label: "GAIN", engineName: "gain", kind: "decibels", fine: 0.5, coarse: 3, read: (p) => p.gainDb },
   { label: "LOOP", engineName: "loop", kind: "switch", fine: 1, coarse: 1, read: (p) => (p.loop ? 1 : 0) },
-  { label: "BEATS", engineName: "beats", kind: "beats", fine: 1, coarse: 4, read: (p) => p.beats },
+  // Shift jumps by powers of two (see stepBeats), the usual lengths of a loop, so `coarse` is not used.
+  { label: "BEATS", engineName: "beats", kind: "beats", fine: 1, coarse: 1, read: (p) => p.beats },
 ];
 
 export const DEFAULT_PARAMS: SamplerParams = {
@@ -50,9 +51,24 @@ export const DEFAULT_PARAMS: SamplerParams = {
 
 const DECIMALS: Record<ParamKind, number> = { position: 4, semitones: 2, decibels: 1, switch: 0, beats: 2 };
 
+/** Shift on the BEATS button: the next power of two above or below, so a loop goes 4, 8, 16, 32.
+    Going down from 1 switches the feature off (0). */
+export function stepBeats(beats: number, direction: 1 | -1): number {
+  if (direction === 1) {
+    let next = 1;
+    while (next <= beats) next *= 2;
+    return next;
+  }
+  let below = 0;
+  for (let power = 1; power < beats; power *= 2) below = power;
+  return below;
+}
+
 /** The command that moves `tab` one step from where it is now. The engine clamps it to the valid range. */
 export function stepCommand(tab: ParamTab, params: SamplerParams, direction: 1 | -1, coarse: boolean): string {
   if (tab.kind === "switch") return `set ${tab.engineName} ${tab.read(params) ? 0 : 1}`;
+
+  if (tab.kind === "beats" && coarse) return `set ${tab.engineName} ${stepBeats(tab.read(params), direction).toFixed(2)}`;
 
   const next = tab.read(params) + direction * (coarse ? tab.coarse : tab.fine);
   // Rounding hides float noise (0.1 + 0.2); "=== 0" turns a stray -0 into 0 so no "-0.00" is ever sent.

@@ -85,6 +85,12 @@ function drawMarkers(fb: Framebuffer, view: EditorView, y: number, h: number, fl
   }
 }
 
+/** A length in beats as bars of 4: "1 BAR", "2 BARS", "0.5 BAR". */
+function barsText(beats: number): string {
+  const bars = Number((beats / 4).toFixed(2));
+  return `${bars} ${bars === 1 ? "BAR" : "BARS"}`;
+}
+
 /** The line under the tab bar: the selected parameter in full. */
 function readout(view: EditorView): string {
   const tab = PARAM_TABS[view.tab]!;
@@ -101,7 +107,7 @@ function readout(view: EditorView): string {
     case "decibels":
       return `${tab.label} = ${value > 0 ? "+" : ""}${value.toFixed(1)} DB`;
     case "beats":
-      return value > 0 ? `${tab.label} = ${value}   SPEED FOLLOWS THE TEMPO` : `${tab.label} = OFF   OWN SPEED`;
+      return value > 0 ? `${tab.label} = ${value} = ${barsText(value)}   SPEED FOLLOWS THE TEMPO` : `${tab.label} = OFF   OWN SPEED`;
     case "switch":
       return `${tab.label} = ${value ? "ON" : "OFF"}`;
   }
