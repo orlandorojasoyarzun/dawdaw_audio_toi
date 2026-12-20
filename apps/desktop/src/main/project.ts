@@ -1,12 +1,14 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
-import { MAX_BPM, MIN_BPM, PATTERN_STEPS, TRACK_COUNT, type Pattern, type SamplerParams } from "../shared/sample";
+import { MAX_BPM, MAX_VOLUME_DB, MIN_BPM, MIN_VOLUME_DB, PATTERN_STEPS, TRACK_COUNT, type Pattern, type SamplerParams } from "../shared/sample";
 
 /** One track of a project, as it is kept in memory and as it is written to the file. */
 export interface ProjectTrack {
   /** Absolute path of the sample, or null for an empty track. */
   sample: string | null;
   params: SamplerParams;
+  volumeDb: number;
+  muted: boolean;
   /** As many steps as the pattern is long. */
   pattern: Pattern;
 }
@@ -14,6 +16,8 @@ export interface ProjectTrack {
 export interface Project {
   tempo: number;
   metronome: boolean;
+  /** The master fader, in dB. */
+  master: number;
   tracks: ProjectTrack[];
 }
 
@@ -30,6 +34,7 @@ export function serialize(project: Project, folder: string): string {
     version: VERSION,
     tempo: project.tempo,
     metronome: project.metronome,
+    master: project.master,
     tracks: project.tracks.map((track) => ({
       sample: track.sample === null ? null : portablePath(track.sample, folder),
       start: track.params.start,
@@ -40,6 +45,8 @@ export function serialize(project: Project, folder: string): string {
       tune: track.params.tune,
       gain: track.params.gainDb,
       beats: track.params.beats,
+      volume: track.volumeDb,
+      muted: track.muted,
       length: track.pattern.length,
       steps: track.pattern.map((step) => (step ? { note: step.note, velocity: step.velocity } : null)),
     })),
@@ -68,12 +75,13 @@ export function parse(text: string, folder: string): Project | string {
   const tracks: ProjectTrack[] = [];
   for (let i = 0; i < TRACK_COUNT; i++) {
     const raw = rawTracks[i];
-    tracks.push(isRecord(raw) ? parseTrack(raw, folder) : { sample: null, params: DEFAULT_PARAMS, pattern: emptyPattern(PATTERN_STEPS) });
+    tracks.push(isRecord(raw) ? parseTrack(raw, folder) : { sample: null, params: DEFAULT_PARAMS, volumeDb: 0, muted: false, pattern: emptyPattern(PATTERN_STEPS) });
   }
 
   return {
     tempo: number(data["tempo"], MIN_BPM, MAX_BPM, 120),
     metronome: data["metronome"] === true,
+    master: number(data["master"], MIN_VOLUME_DB, MAX_VOLUME_DB, 0),
     tracks,
   };
 }
@@ -108,6 +116,8 @@ function parseTrack(raw: Record<string, unknown>, folder: string): ProjectTrack 
       gainDb: number(raw["gain"], -60, 12, 0),
       beats: number(raw["beats"], 0, 256, 0),
     },
+    volumeDb: number(raw["volume"], MIN_VOLUME_DB, MAX_VOLUME_DB, 0),
+    muted: raw["muted"] === true,
     pattern,
   };
 }

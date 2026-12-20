@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-import { MAX_BPM, MIN_BPM, PATTERN_STEPS, TRACK_COUNT, type LoadedSample, type Pattern, type SamplerParams, type Transport } from "../../shared/sample.ts";
+import { MAX_BPM, MAX_VOLUME_DB, MIN_BPM, MIN_VOLUME_DB, PATTERN_STEPS, TRACK_COUNT, type Channel, type LoadedSample, type Pattern, type SamplerParams, type Transport } from "../../shared/sample.ts";
 import { DEFAULT_GENERATOR, GENERATOR_FIELDS, nudge, nudgeSteps, randomCommand, type GeneratorSettings } from "./generator.ts";
 import { installKeyboard } from "./keyboard.ts";
 import { installMouse } from "./mouse.ts";
@@ -8,6 +8,7 @@ import { DEFAULT_PARAMS, PARAM_TABS, stepCommand } from "./parameters.ts";
 import { Framebuffer } from "./screen/gfx.ts";
 import { drawArrangement, stepAt } from "./screen/arrangement.ts";
 import { drawHelp } from "./screen/help.ts";
+import { MASTER, STRIPS, drawMixer } from "./screen/mixer.ts";
 import { drawSampleEditor } from "./screen/sampleEditor.ts";
 import { setStatusNotice } from "./screen/status.ts";
 import { SCREEN_H, SCREEN_W } from "./screen/theme.ts";
@@ -39,7 +40,11 @@ export function App() {
     let generatorField = 0; // index into GENERATOR_FIELDS
     let tab = 0;
     let track = 0; // the selected track, 0-based
-    let view: "sample" | "arrangement" = "sample";
+    let view: "sample" | "arrangement" | "mixer" = "sample";
+    // The faders as the engine last reported them, and the strip the mixer keys act on (the last one is the master).
+    const channels: Channel[] = Array.from({ length: TRACK_COUNT }, () => ({ volumeDb: 0, muted: false }));
+    let masterDb = 0;
+    let strip = 0;
     let helpOpen = false;
     let noticeTimer: ReturnType<typeof setTimeout> | undefined;
     // The selected track's state, as the Sample screen draws it.
@@ -62,7 +67,9 @@ export function App() {
       requestAnimationFrame(() => {
         frameQueued = false;
         if (view === "sample") drawSampleEditor(fb, current());
-        else {
+        else if (view === "mixer") {
+          drawMixer(fb, { selected: strip, names: samples.map((sample) => sample?.name ?? null), channels, masterDb, transport });
+        } else {
           drawArrangement(fb, {
             track,
             names: samples.map((sample) => sample?.name ?? null),
@@ -115,6 +122,14 @@ export function App() {
       if (index === track) cursor = Math.min(cursor, pattern.length - 1); // the pattern may have got shorter
       redraw();
     });
+    const stopChannel = engine.onChannel((index, channel) => {
+      channels[index] = channel;
+      redraw();
+    });
+    const stopMaster = engine.onMaster((volumeDb) => {
+      masterDb = volumeDb;
+      redraw();
+    });
     const stopTransport = engine.onTransport((latest) => {
       transport = latest;
       redraw();
@@ -127,8 +142,20 @@ export function App() {
       redraw();
     };
     const toggleView = () => {
-      view = view === "sample" ? "arrangement" : "sample";
+      view = view === "sample" ? "arrangement" : view === "arrangement" ? "mixer" : "sample";
+      if (view === "mixer") strip = track; // the mixer starts on the track the other screens were on
       redraw();
+    };
+    // The mixer: a fader moves in dB; the engine clamps it and answers with the value it applied.
+    const changeVolume = (delta: number) => {
+      const current = strip === MASTER ? masterDb : channels[strip]!.volumeDb;
+      const db = Math.round(Math.min(MAX_VOLUME_DB, Math.max(MIN_VOLUME_DB, current + delta)) * 10) / 10;
+      engine.send(strip === MASTER ? `master volume ${db}` : `track ${strip} volume ${db}`);
+    };
+    const toggleMute = () => {
+      const index = view === "mixer" ? strip : track;
+      if (index === MASTER) return;
+      engine.send(`track ${index} mute ${channels[index]!.muted ? "off" : "on"}`);
     };
     const toggleTrack = () => {
       if (!samples[track]) return;
@@ -179,7 +206,11 @@ export function App() {
     const stopKeyboard = installKeyboard(engine, {
       track: () => track,
       selectTab(step) {
-        if (view === "sample") selectTab((tab + step + PARAM_TABS.length) % PARAM_TABS.length);
+        if (view === "mixer") {
+          strip = (strip + step + STRIPS) % STRIPS;
+          if (strip !== MASTER) track = strip; // the other screens follow the selection
+          redraw();
+        } else if (view === "sample") selectTab((tab + step + PARAM_TABS.length) % PARAM_TABS.length);
         else {
           const length = patterns[track]!.length;
           cursor = (cursor + step + length) % length;
@@ -210,6 +241,10 @@ export function App() {
         if (view === "arrangement") engine.send(`track ${track} clear`);
       },
       adjust(direction, coarse, alt) {
+        if (view === "mixer") {
+          changeVolume(direction * (coarse ? 6 : alt ? 0.1 : 1));
+          return;
+        }
         if (view === "arrangement") {
           if (coarse) {
             moveNote(direction * (alt ? 12 : 1)); // Shift: the note of the step; with Alt, a whole octave
@@ -228,6 +263,7 @@ export function App() {
       togglePlay: (onlyTrack) => (onlyTrack ? toggleTrack() : toggleAll()),
       changeTempo,
       toggleMetronome,
+      toggleMute,
       toggleHelp() {
         helpOpen = !helpOpen;
         redraw();
@@ -265,6 +301,8 @@ export function App() {
       stopPlayhead();
       stopPattern();
       stopTransport();
+      stopChannel();
+      stopMaster();
       stopKeyboard();
       stopMouse();
     };

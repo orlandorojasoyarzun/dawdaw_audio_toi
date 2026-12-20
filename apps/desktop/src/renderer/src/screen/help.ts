@@ -17,7 +17,8 @@ function columns(mod: string): readonly (readonly Section[])[] {
           ["SHIFT+SPACE", "PLAY ONE TRACK"],
           ["- / +", "TEMPO (SHIFT: 10)"],
           ["M", "METRONOME"],
-          ["TAB", "SAMPLE/ARRANGEMENT"],
+          ["TAB", "NEXT SCREEN"],
+          ["X", "MUTE THE TRACK"],
           ["A W S E...", "PIANO KEYS"],
           ["O", "OPEN SAMPLE"],
           ["?", "THIS HELP"],
@@ -42,6 +43,14 @@ function columns(mod: string): readonly (readonly Section[])[] {
         ],
       ],
       [
+        "MIXER",
+        [
+          ["LEFT/RIGHT", "SELECT CHANNEL"],
+          ["UP/DOWN", "VOLUME (1 DB)"],
+          ["SHIFT/ALT", "6 DB / 0.1 DB"],
+        ],
+      ],
+      [
         "ARRANGEMENT",
         [
           ["UP/DOWN", "SELECT TRACK"],
@@ -62,7 +71,7 @@ function columns(mod: string): readonly (readonly Section[])[] {
 const LEFT = 5; // text column where the box starts
 const TOP = 2; // text row
 const WIDTH = 70; // in text columns
-const HEIGHT = 19; // in text rows
+const HEIGHT = 23; // in text rows
 
 /** A box over the whole screen with every shortcut. Any screen can draw it last. */
 export function drawHelp(fb: Framebuffer, mod: string): void {

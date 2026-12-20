@@ -1,4 +1,4 @@
-import type { LoadedSample, Pattern, SamplerParams, Transport } from "../shared/sample";
+import type { Channel, LoadedSample, Pattern, SamplerParams, Transport } from "../shared/sample";
 
 export interface DawdawApi {
   platform: NodeJS.Platform;
@@ -10,6 +10,10 @@ export interface DawdawApi {
     openSample(track: number): Promise<void>;
     /** Saves the project ("save" asks for a name only the first time), saves it under a new name, or opens one. The dialogs open in the main process. */
     runProject(action: "save" | "saveAs" | "open"): Promise<void>;
+    /** Called with a track's volume and mute switch after every change to them. */
+    onChannel(callback: (track: number, channel: Channel) => void): () => void;
+    /** Called with the master volume (dB) after every change to it. */
+    onMaster(callback: (volumeDb: number) => void): () => void;
     /** Called when a track is emptied (opening a project does that to tracks without a sample). */
     onUnloaded(callback: (track: number) => void): () => void;
     /** Called with a short message to show in the status bar for a moment, e.g. "SAVED SONG.DAWDAW". */

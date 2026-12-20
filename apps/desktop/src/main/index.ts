@@ -52,6 +52,8 @@ void app.whenReady().then(() => {
     onPlayhead: (track, positions) => toWindows("engine:playhead", track, positions),
     onTransport: (transport) => toWindows("engine:transport", transport),
     onPattern: (track, pattern) => toWindows("engine:pattern", track, pattern),
+    onChannel: (track, channel) => toWindows("engine:channel", track, channel),
+    onMaster: (volumeDb) => toWindows("engine:master", volumeDb),
   });
   engine.start();
   app.on("before-quit", () => engine.stop());

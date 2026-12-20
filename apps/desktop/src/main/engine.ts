@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { createInterface } from "node:readline";
 
-import { PATTERN_STEPS, TRACK_COUNT, type LoadedSample, type Pattern, type SamplerParams, type Transport } from "../shared/sample";
+import { PATTERN_STEPS, TRACK_COUNT, type Channel, type LoadedSample, type Pattern, type SamplerParams, type Transport } from "../shared/sample";
 import { DEFAULT_PARAMS, emptyPattern, type Project } from "./project";
 
 // The only commands the renderer is allowed to forward to the engine.
@@ -12,7 +12,7 @@ import { DEFAULT_PARAMS, emptyPattern, type Project } from "./project";
 // "tempo" takes 20 to 300 with at most one decimal; the engine clamps it anyway.
 // Everything about one track starts with "track <0-7>"; a bare "noteOff" releases every track.
 const ALLOWED_COMMAND =
-  /^(track [0-7] (noteOn \d{1,3}( \d{1,3})?|noteOff( \d{1,3})?|set (start|end|loopStart|loopEnd|tune|gain|beats) -?\d{1,3}(\.\d{1,4})?|set loop [01]|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?)|clear|length ([1-9]|1[0-6])|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|noteOff|buffer \d{2,4}|tempo \d{2,3}(\.\d)?|transport (play|stop)|metronome (on|off))$/;
+  /^(track [0-7] (noteOn \d{1,3}( \d{1,3})?|noteOff( \d{1,3})?|set (start|end|loopStart|loopEnd|tune|gain|beats) -?\d{1,3}(\.\d{1,4})?|set loop [01]|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?)|clear|length ([1-9]|1[0-6])|volume -?\d{1,2}(\.\d)?|mute (on|off)|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|noteOff|buffer \d{2,4}|tempo \d{2,3}(\.\d)?|transport (play|stop)|metronome (on|off)|master volume -?\d{1,2}(\.\d)?)$/;
 
 /** What the engine reports on its own, without being asked. */
 export interface EngineHandlers {
@@ -26,6 +26,10 @@ export interface EngineHandlers {
   onTransport(transport: Transport): void;
   /** A track's pattern, after every change to it. */
   onPattern(track: number, pattern: Pattern): void;
+  /** A track's fader and mute switch, after every change to them. */
+  onChannel(track: number, channel: Channel): void;
+  /** The master fader in dB, after every change to it. */
+  onMaster(volumeDb: number): void;
 }
 
 /** Runs the C++ audio engine as a child process and talks to it in text lines over stdio. */
@@ -44,6 +48,8 @@ export class EngineProcess {
   private readonly absentPaths: (string | null)[] = Array.from({ length: TRACK_COUNT }, () => null);
   private readonly paramsOf: SamplerParams[] = Array.from({ length: TRACK_COUNT }, () => DEFAULT_PARAMS);
   private readonly patternsOf: Pattern[] = Array.from({ length: TRACK_COUNT }, () => emptyPattern(PATTERN_STEPS));
+  private readonly channelOf: Channel[] = Array.from({ length: TRACK_COUNT }, () => ({ volumeDb: 0, muted: false }));
+  private masterDb = 0;
   private tempo = 120;
   private metronome = false;
 
@@ -105,9 +111,12 @@ export class EngineProcess {
     return {
       tempo: this.tempo,
       metronome: this.metronome,
+      master: this.masterDb,
       tracks: Array.from({ length: TRACK_COUNT }, (_, i) => ({
         sample: this.samplePaths[i] ?? this.absentPaths[i]!,
         params: this.paramsOf[i]!,
+        volumeDb: this.channelOf[i]!.volumeDb,
+        muted: this.channelOf[i]!.muted,
         pattern: this.patternsOf[i]!,
       })),
     };
@@ -144,6 +153,9 @@ export class EngineProcess {
       this.write(`${prefix} set gain ${p.gainDb}`);
       this.write(`${prefix} set beats ${p.beats}`);
 
+      this.write(`${prefix} volume ${track.volumeDb}`);
+      this.write(`${prefix} mute ${track.muted ? "on" : "off"}`);
+
       // All 16 steps are written while the pattern is still long enough to hold them.
       this.write(`${prefix} length ${PATTERN_STEPS}`);
       this.write(`${prefix} clear`);
@@ -153,6 +165,7 @@ export class EngineProcess {
       this.write(`${prefix} length ${track.pattern.length}`);
     }
 
+    this.write(`master volume ${project.master}`);
     this.write(`tempo ${project.tempo}`);
     this.write(`metronome ${project.metronome ? "on" : "off"}`);
     return missing;
@@ -225,6 +238,26 @@ export class EngineProcess {
           this.paramsOf[track] = params;
           this.handlers.onParams(track, params);
         }
+      }
+      return true;
+    }
+
+    if (line.startsWith("channel ")) {
+      // "channel <track> <volume dB> <muted 0|1>"
+      const match = /^channel (\d+) (\S+) ([01])$/.exec(line);
+      if (match && isTrack(Number(match[1])) && Number.isFinite(Number(match[2]))) {
+        const channel: Channel = { volumeDb: Number(match[2]), muted: match[3] === "1" };
+        this.channelOf[Number(match[1])] = channel;
+        this.handlers.onChannel(Number(match[1]), channel);
+      }
+      return true;
+    }
+
+    if (line.startsWith("master ")) {
+      const volumeDb = Number(line.slice("master ".length));
+      if (Number.isFinite(volumeDb)) {
+        this.masterDb = volumeDb;
+        this.handlers.onMaster(volumeDb);
       }
       return true;
     }

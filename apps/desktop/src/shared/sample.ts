@@ -38,6 +38,16 @@ export interface Transport {
   step: number;
 }
 
+/** A channel strip: the fader and the mute switch of one track. */
+export interface Channel {
+  /** -60 and below is silence, 6 is the most; 0 leaves the track as it is. */
+  volumeDb: number;
+  muted: boolean;
+}
+
+export const MIN_VOLUME_DB = -60;
+export const MAX_VOLUME_DB = 6;
+
 export const MIN_BPM = 20;
 export const MAX_BPM = 300;
 

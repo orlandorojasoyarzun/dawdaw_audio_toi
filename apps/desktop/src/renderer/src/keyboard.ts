@@ -37,7 +37,9 @@ export interface EditorControls {
   changeGenerator(direction: 1 | -1, coarse: boolean): void;
   /** Backspace on the Arrangement screen: switches the whole pattern of the track off. */
   clearPattern(): void;
-  /** Switches between the Sample and the Arrangement screens. */
+  /** X: mutes or un-mutes the selected track (in the Mixer, the selected channel). */
+  toggleMute(): void;
+  /** Switches to the next screen: Sample, Arrangement, Mixer. */
   toggleView(): void;
   /** Space: starts or stops the whole transport. With `onlyTrack` (Shift+Space), just the selected track. */
   togglePlay(onlyTrack: boolean): void;
@@ -140,6 +142,11 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
 
     if (event.code === "KeyN") {
       editor.nextGeneratorField();
+      return;
+    }
+
+    if (event.code === "KeyX") {
+      editor.toggleMute();
       return;
     }
 
