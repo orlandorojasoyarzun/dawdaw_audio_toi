@@ -44,6 +44,12 @@ export interface EditorControls {
   /** Changes the tempo by `bpm` (negative to slow down). */
   changeTempo(bpm: number): void;
   toggleMetronome(): void;
+  /** ? or F1: shows or hides the list of shortcuts. */
+  toggleHelp(): void;
+  /** True while the list of shortcuts covers the screen: then only closing it works. */
+  helpOpen(): boolean;
+  /** Cmd/Ctrl+S, +Shift+S and +O. */
+  project(action: "save" | "saveAs" | "open"): void;
 }
 
 /** Wires the keyboard to the engine and the editor. Returns a function that removes the listeners. */
@@ -58,7 +64,23 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
   };
 
   const press = (event: KeyboardEvent) => {
-    if (event.metaKey || event.ctrlKey) return;
+    if (event.metaKey || event.ctrlKey) {
+      // Cmd on a Mac, Ctrl elsewhere: the project commands. Anything else is left to the system.
+      if (event.altKey || event.repeat || editor.helpOpen()) return;
+      const action = event.code === "KeyS" ? (event.shiftKey ? "saveAs" : "save") : event.code === "KeyO" && !event.shiftKey ? "open" : null;
+      if (action === null) return;
+      event.preventDefault();
+      releaseAll(); // the file dialog swallows key-up events
+      editor.project(action);
+      return;
+    }
+
+    if (event.key === "?" || event.code === "F1" || (event.code === "Escape" && editor.helpOpen())) {
+      event.preventDefault();
+      if (!event.repeat) editor.toggleHelp();
+      return;
+    }
+    if (editor.helpOpen()) return; // the list covers the screen: nothing else may change what is behind it
 
     switch (event.code) {
       // Up and down turn the knob. They repeat while held on purpose.

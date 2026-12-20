@@ -8,6 +8,12 @@ export interface DawdawApi {
     send(command: string): void;
     /** Opens the file picker and loads the chosen audio file into the given track (0-based). */
     openSample(track: number): Promise<void>;
+    /** Saves the project ("save" asks for a name only the first time), saves it under a new name, or opens one. The dialogs open in the main process. */
+    runProject(action: "save" | "saveAs" | "open"): Promise<void>;
+    /** Called when a track is emptied (opening a project does that to tracks without a sample). */
+    onUnloaded(callback: (track: number) => void): () => void;
+    /** Called with a short message to show in the status bar for a moment, e.g. "SAVED SONG.DAWDAW". */
+    onNotice(callback: (text: string) => void): () => void;
     /** Called each time the engine finishes loading a sample into a track. Returns a function that unsubscribes. */
     onSample(callback: (track: number, sample: LoadedSample) => void): () => void;
     /** Called with a track's knob values each time one changes, and after each load. */

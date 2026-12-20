@@ -7,7 +7,9 @@ import { installMouse } from "./mouse.ts";
 import { DEFAULT_PARAMS, PARAM_TABS, stepCommand } from "./parameters.ts";
 import { Framebuffer } from "./screen/gfx.ts";
 import { drawArrangement, stepAt } from "./screen/arrangement.ts";
+import { drawHelp } from "./screen/help.ts";
 import { drawSampleEditor } from "./screen/sampleEditor.ts";
+import { setStatusNotice } from "./screen/status.ts";
 import { SCREEN_H, SCREEN_W } from "./screen/theme.ts";
 
 export function App() {
@@ -38,6 +40,8 @@ export function App() {
     let tab = 0;
     let track = 0; // the selected track, 0-based
     let view: "sample" | "arrangement" = "sample";
+    let helpOpen = false;
+    let noticeTimer: ReturnType<typeof setTimeout> | undefined;
     // The selected track's state, as the Sample screen draws it.
     const current = () => ({
       sample: samples[track]!,
@@ -69,6 +73,7 @@ export function App() {
             generatorField,
           });
         }
+        if (helpOpen) drawHelp(fb, window.dawdaw.platform === "darwin" ? "CMD" : "CTRL");
         fb.toRgba(image.data);
         ctx.putImageData(image, 0, 0);
       });
@@ -78,6 +83,21 @@ export function App() {
     const stopSample = engine.onSample((index, loaded) => {
       samples[index] = loaded;
       playheadsOf[index] = [];
+      redraw();
+    });
+    const stopUnloaded = engine.onUnloaded((index) => {
+      samples[index] = null;
+      playheadsOf[index] = [];
+      latchedOf[index] = false;
+      redraw();
+    });
+    const stopNotice = engine.onNotice((text) => {
+      setStatusNotice(text);
+      clearTimeout(noticeTimer);
+      noticeTimer = setTimeout(() => {
+        setStatusNotice(null);
+        redraw();
+      }, 3000);
       redraw();
     });
     const stopParams = engine.onParams((index, latest) => {
@@ -208,10 +228,17 @@ export function App() {
       togglePlay: (onlyTrack) => (onlyTrack ? toggleTrack() : toggleAll()),
       changeTempo,
       toggleMetronome,
+      toggleHelp() {
+        helpOpen = !helpOpen;
+        redraw();
+      },
+      helpOpen: () => helpOpen,
+      project: (action) => void engine.runProject(action),
     });
 
     const stopMouse = installMouse(canvas, {
       enabled: () => view === "sample",
+      blocked: () => helpOpen,
       clickOther(x, y) {
         const index = view === "arrangement" ? stepAt(x, y, patterns[track]!.length) : null;
         if (index !== null) toggleStep(index);
@@ -231,6 +258,9 @@ export function App() {
 
     return () => {
       stopSample();
+      stopUnloaded();
+      stopNotice();
+      clearTimeout(noticeTimer);
       stopParams();
       stopPlayhead();
       stopPattern();

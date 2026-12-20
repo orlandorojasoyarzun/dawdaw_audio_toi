@@ -1,0 +1,94 @@
+import type { Framebuffer } from "./gfx.ts";
+import { CELL_H, CELL_W, INK, PAPER, SHADOW } from "./theme.ts";
+
+type Entry = readonly [key: string, what: string];
+type Section = readonly [title: string, entries: readonly Entry[]];
+
+const KEY_WIDTH = 12;
+
+/** The shortcut list, as two columns of sections. `mod` is the key that opens menus on this system: CMD or CTRL. */
+function columns(mod: string): readonly (readonly Section[])[] {
+  return [
+    [
+      [
+        "GENERAL",
+        [
+          ["SPACE", "PLAY/STOP ALL"],
+          ["SHIFT+SPACE", "PLAY ONE TRACK"],
+          ["- / +", "TEMPO (SHIFT: 10)"],
+          ["M", "METRONOME"],
+          ["TAB", "SAMPLE/ARRANGEMENT"],
+          ["A W S E...", "PIANO KEYS"],
+          ["O", "OPEN SAMPLE"],
+          ["?", "THIS HELP"],
+        ],
+      ],
+      [
+        "PROJECT",
+        [
+          [`${mod}+S`, "SAVE"],
+          [`${mod}+SHIFT+S`, "SAVE AS"],
+          [`${mod}+O`, "OPEN PROJECT"],
+        ],
+      ],
+    ],
+    [
+      [
+        "SAMPLE SCREEN",
+        [
+          ["LEFT/RIGHT", "SELECT BUTTON"],
+          ["UP/DOWN", "CHANGE VALUE"],
+          ["SHIFT+UP/DN", "BIG STEP"],
+        ],
+      ],
+      [
+        "ARRANGEMENT",
+        [
+          ["UP/DOWN", "SELECT TRACK"],
+          ["LEFT/RIGHT", "SELECT STEP"],
+          ["ENTER", "STEP ON/OFF"],
+          ["SHIFT+UP/DN", "NOTE OF THE STEP"],
+          ["+ALT", "A WHOLE OCTAVE"],
+          ["BACKSPACE", "CLEAR PATTERN"],
+          ["N", "NEXT SETTING"],
+          [", / .", "CHANGE SETTING"],
+          ["R", "RANDOM NOTES"],
+        ],
+      ],
+    ],
+  ];
+}
+
+const LEFT = 5; // text column where the box starts
+const TOP = 2; // text row
+const WIDTH = 70; // in text columns
+const HEIGHT = 19; // in text rows
+
+/** A box over the whole screen with every shortcut. Any screen can draw it last. */
+export function drawHelp(fb: Framebuffer, mod: string): void {
+  const x = LEFT * CELL_W - 4;
+  const y = TOP * CELL_H - 4;
+  const w = WIDTH * CELL_W + 8;
+  const h = HEIGHT * CELL_H + 8;
+  fb.rect(x, y, w, h, PAPER);
+  fb.frame(x, y, w, h, INK);
+  fb.frame(x + 2, y + 2, w - 4, h - 4, SHADOW);
+
+  fb.text(LEFT + 1, TOP, " SHORTCUTS ", PAPER, INK);
+  const close = "? OR ESC: CLOSE";
+  fb.text(LEFT + WIDTH - close.length - 1, TOP, close, SHADOW);
+
+  for (const [index, sections] of columns(mod).entries()) {
+    const col = LEFT + 2 + index * 35;
+    let row = TOP + 2;
+    for (const [title, entries] of sections) {
+      fb.text(col, row++, title, PAPER, INK);
+      for (const [key, what] of entries) {
+        fb.text(col, row, key, INK);
+        fb.text(col + KEY_WIDTH, row, what, SHADOW);
+        row++;
+      }
+      row++; // a blank row between sections
+    }
+  }
+}

@@ -126,7 +126,7 @@ export function drawArrangement(fb: Framebuffer, view: ArrangementView): void {
 
   fb.text(0, HEADER_ROW, " DAWDAW  ARRANGEMENT ", PAPER, INK);
   fb.rect(21 * CELL_W, HEADER_ROW * CELL_H, SCREEN_W - 21 * CELL_W, CELL_H, INK);
-  const hint = "TAB:SAMPLE UP/DN:TRACK SPC:PLAY ";
+  const hint = "TAB:SAMPLE UP/DN:TRACK SPC:PLAY ?:HELP ";
   fb.text(COLS - hint.length, HEADER_ROW, hint, PAPER, INK);
 
   // Ruler: a bar number at the start of every bar.

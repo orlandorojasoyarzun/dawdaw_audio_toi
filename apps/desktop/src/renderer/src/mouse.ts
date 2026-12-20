@@ -6,6 +6,8 @@ import { SCREEN_H, SCREEN_W } from "./screen/theme.ts";
 export interface MouseControls {
   /** False while another screen is showing; the editor's markers and buttons are then not in play. */
   enabled(): boolean;
+  /** True while something covers the screen (the shortcut list): the mouse does nothing then. */
+  blocked(): boolean;
   /** A click while the editor is not showing, at a point of the 640x360 screen. */
   clickOther(x: number, y: number): void;
   /** What is on screen right now, for working out what the pointer is over. */
@@ -41,7 +43,7 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
   };
 
   const down = (event: PointerEvent) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || controls.blocked()) return;
     const { x, y } = toScreen(event);
     if (!controls.enabled()) {
       controls.clickOther(x, y);
@@ -68,6 +70,10 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
   };
 
   const move = (event: PointerEvent) => {
+    if (controls.blocked()) {
+      canvas.style.cursor = "default";
+      return;
+    }
     if (!controls.enabled()) {
       canvas.style.cursor = "default";
       return;

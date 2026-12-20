@@ -1,7 +1,9 @@
 import { app, BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from "electron";
-import { join } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join } from "node:path";
 
 import { EngineProcess } from "./engine";
+import { PROJECT_EXTENSION, parse, serialize } from "./project";
 
 // In development the engine is the binary built under engine/build. Override with DAWDAW_ENGINE.
 function engineBinaryPath(): string {
@@ -45,7 +47,7 @@ void app.whenReady().then(() => {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send(channel, ...payload);
   };
   const engine = new EngineProcess(engineBinaryPath(), {
-    onSample: (track, sample) => toWindows("engine:sample", track, sample),
+    onSample: (track, sample) => (sample ? toWindows("engine:sample", track, sample) : toWindows("engine:unloaded", track)),
     onParams: (track, params) => toWindows("engine:params", track, params),
     onPlayhead: (track, positions) => toWindows("engine:playhead", track, positions),
     onTransport: (transport) => toWindows("engine:transport", transport),
@@ -70,6 +72,62 @@ void app.whenReady().then(() => {
 
     const path = result.filePaths[0];
     if (!result.canceled && path) engine.load(track, path);
+  });
+
+  // Projects. Every path comes from a dialog opened here, never from the renderer.
+  let projectFile: string | null = null;
+  const notice = (text: string) => toWindows("engine:notice", text);
+  const setProjectFile = (path: string | null) => {
+    projectFile = path;
+    for (const win of BrowserWindow.getAllWindows()) win.setTitle(path ? `dawdaw - ${basename(path, `.${PROJECT_EXTENSION}`)}` : "dawdaw");
+  };
+  const filters = [{ name: "dawdaw project", extensions: [PROJECT_EXTENSION] }];
+
+  const saveProject = async (parent: BrowserWindow | null, askWhere: boolean) => {
+    let path = projectFile;
+    if (path === null || askWhere) {
+      const options = { title: "Save project", defaultPath: path ?? "untitled", filters };
+      const result = parent ? await dialog.showSaveDialog(parent, options) : await dialog.showSaveDialog(options);
+      if (result.canceled || !result.filePath) return;
+      path = extname(result.filePath) === "" ? `${result.filePath}.${PROJECT_EXTENSION}` : result.filePath;
+    }
+    try {
+      await writeFile(path, serialize(engine.snapshot(), dirname(path)));
+      setProjectFile(path);
+      notice(`SAVED ${basename(path)}`.toUpperCase());
+    } catch (err) {
+      console.error(`[project] save failed: ${String(err)}`);
+      notice("SAVE FAILED");
+    }
+  };
+
+  const openProject = async (parent: BrowserWindow | null) => {
+    const options: OpenDialogOptions = { title: "Open project", properties: ["openFile"], filters };
+    const result = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
+    const path = result.filePaths[0];
+    if (result.canceled || !path) return;
+
+    let text: string;
+    try {
+      text = await readFile(path, "utf8");
+    } catch {
+      notice("CANNOT READ FILE");
+      return;
+    }
+    const project = parse(text, dirname(path));
+    if (typeof project === "string") {
+      notice(project);
+      return;
+    }
+    const missing = engine.restore(project);
+    setProjectFile(path);
+    notice(missing.length === 0 ? `LOADED ${basename(path)}`.toUpperCase() : `MISSING ${missing.length} SAMPLE: ${missing[0]}`.toUpperCase());
+  };
+
+  ipcMain.handle("project:run", async (event, action: unknown) => {
+    const parent = BrowserWindow.fromWebContents(event.sender);
+    if (action === "save" || action === "saveAs") await saveProject(parent, action === "saveAs");
+    else if (action === "open") await openProject(parent);
   });
 
   createWindow();

@@ -13,6 +13,17 @@ contextBridge.exposeInMainWorld("dawdaw", {
   engine: {
     send: (command: string): void => ipcRenderer.send("engine:send", command),
     openSample: (track: number): Promise<void> => ipcRenderer.invoke("engine:open-sample", track),
+    runProject: (action: "save" | "saveAs" | "open"): Promise<void> => ipcRenderer.invoke("project:run", action),
+    onUnloaded: (callback: (track: number) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, track: number) => callback(track);
+      ipcRenderer.on("engine:unloaded", listener);
+      return () => ipcRenderer.removeListener("engine:unloaded", listener);
+    },
+    onNotice: (callback: (text: string) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, text: string) => callback(text);
+      ipcRenderer.on("engine:notice", listener);
+      return () => ipcRenderer.removeListener("engine:notice", listener);
+    },
     onSample: (callback: (track: number, sample: LoadedSample) => void): (() => void) => {
       const listener = (_event: IpcRendererEvent, track: number, sample: LoadedSample) => callback(track, sample);
       ipcRenderer.on("engine:sample", listener);

@@ -1,0 +1,126 @@
+import { isAbsolute, relative, resolve, sep } from "node:path";
+
+import { MAX_BPM, MIN_BPM, PATTERN_STEPS, TRACK_COUNT, type Pattern, type SamplerParams } from "../shared/sample";
+
+/** One track of a project, as it is kept in memory and as it is written to the file. */
+export interface ProjectTrack {
+  /** Absolute path of the sample, or null for an empty track. */
+  sample: string | null;
+  params: SamplerParams;
+  /** As many steps as the pattern is long. */
+  pattern: Pattern;
+}
+
+export interface Project {
+  tempo: number;
+  metronome: boolean;
+  tracks: ProjectTrack[];
+}
+
+const FORMAT = "dawdaw-project";
+const VERSION = 1;
+export const PROJECT_EXTENSION = "dawdaw";
+
+export const DEFAULT_PARAMS: SamplerParams = { start: 0, end: 1, loopStart: 0, loopEnd: 1, loop: false, tune: 0, gainDb: 0, beats: 0 };
+
+/** The text of a project file. A sample inside the project's folder is written relative to it, so the folder can be moved. */
+export function serialize(project: Project, folder: string): string {
+  const file = {
+    format: FORMAT,
+    version: VERSION,
+    tempo: project.tempo,
+    metronome: project.metronome,
+    tracks: project.tracks.map((track) => ({
+      sample: track.sample === null ? null : portablePath(track.sample, folder),
+      start: track.params.start,
+      end: track.params.end,
+      loopStart: track.params.loopStart,
+      loopEnd: track.params.loopEnd,
+      loop: track.params.loop,
+      tune: track.params.tune,
+      gain: track.params.gainDb,
+      beats: track.params.beats,
+      length: track.pattern.length,
+      steps: track.pattern.map((step) => (step ? { note: step.note, velocity: step.velocity } : null)),
+    })),
+  };
+  return `${JSON.stringify(file, null, 2)}\n`;
+}
+
+function portablePath(path: string, folder: string): string {
+  const inside = relative(folder, path);
+  if (inside === "" || inside.startsWith("..") || isAbsolute(inside)) return path;
+  return inside.split(sep).join("/");
+}
+
+/** Reads a project file. Returns the project, or a short reason why the text is not one. */
+export function parse(text: string, folder: string): Project | string {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return "NOT A DAWDAW PROJECT";
+  }
+  if (!isRecord(data) || data["format"] !== FORMAT) return "NOT A DAWDAW PROJECT";
+  if (typeof data["version"] !== "number" || data["version"] > VERSION) return "PROJECT IS FROM A NEWER DAWDAW";
+
+  const rawTracks = Array.isArray(data["tracks"]) ? (data["tracks"] as unknown[]) : [];
+  const tracks: ProjectTrack[] = [];
+  for (let i = 0; i < TRACK_COUNT; i++) {
+    const raw = rawTracks[i];
+    tracks.push(isRecord(raw) ? parseTrack(raw, folder) : { sample: null, params: DEFAULT_PARAMS, pattern: emptyPattern(PATTERN_STEPS) });
+  }
+
+  return {
+    tempo: number(data["tempo"], MIN_BPM, MAX_BPM, 120),
+    metronome: data["metronome"] === true,
+    tracks,
+  };
+}
+
+function parseTrack(raw: Record<string, unknown>, folder: string): ProjectTrack {
+  const sample = typeof raw["sample"] === "string" && raw["sample"] !== "" && !/[\r\n]/.test(raw["sample"]) ? resolve(folder, raw["sample"]) : null;
+
+  // Start before end, loop start before loop end: the engine would clamp them anyway, but a file that
+  // is edited by hand should not make it do something surprising.
+  const start = number(raw["start"], 0, 1, 0);
+  const end = Math.max(start, number(raw["end"], 0, 1, 1));
+  const loopStart = number(raw["loopStart"], 0, 1, 0);
+  const loopEnd = Math.max(loopStart, number(raw["loopEnd"], 0, 1, 1));
+
+  const length = Math.round(number(raw["length"], 1, PATTERN_STEPS, PATTERN_STEPS));
+  const steps = Array.isArray(raw["steps"]) ? (raw["steps"] as unknown[]) : [];
+  const pattern = emptyPattern(length).map((_, i) => {
+    const step = steps[i];
+    if (!isRecord(step)) return null;
+    return { note: Math.round(number(step["note"], 0, 127, 60)), velocity: Math.round(number(step["velocity"], 1, 127, 100)) };
+  });
+
+  return {
+    sample,
+    params: {
+      start,
+      end,
+      loopStart,
+      loopEnd,
+      loop: raw["loop"] === true,
+      tune: number(raw["tune"], -48, 48, 0),
+      gainDb: number(raw["gain"], -60, 12, 0),
+      beats: number(raw["beats"], 0, 256, 0),
+    },
+    pattern,
+  };
+}
+
+export function emptyPattern(length: number): Pattern {
+  return Array.from({ length }, () => null);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A number inside [low, high]; the fallback when the value is not a number. */
+function number(value: unknown, low: number, high: number, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(high, Math.max(low, value)) : fallback;
+}

@@ -1,7 +1,10 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { existsSync } from "node:fs";
+import { basename } from "node:path";
 import { createInterface } from "node:readline";
 
 import { PATTERN_STEPS, TRACK_COUNT, type LoadedSample, type Pattern, type SamplerParams, type Transport } from "../shared/sample";
+import { DEFAULT_PARAMS, emptyPattern, type Project } from "./project";
 
 // The only commands the renderer is allowed to forward to the engine.
 // "load" is deliberately missing: only the main process may tell the engine which file to read.
@@ -13,7 +16,8 @@ const ALLOWED_COMMAND =
 
 /** What the engine reports on its own, without being asked. */
 export interface EngineHandlers {
-  onSample(track: number, sample: LoadedSample): void;
+  /** A sample was loaded into a track, or (null) the track was emptied. */
+  onSample(track: number, sample: LoadedSample | null): void;
   /** The knob values of a track, after every change and after every load. */
   onParams(track: number, params: SamplerParams): void;
   /** Where each sounding note of a track is in its sample, 0..1. Empty when the track is silent. */
@@ -32,6 +36,16 @@ export class EngineProcess {
   private readonly handlers: EngineHandlers;
   // The "sample" line arrives first; it waits here for the "peaks" line that completes it.
   private pendingInfo: { track: number; info: Omit<LoadedSample, "peakMin" | "peakMax"> } | null = null;
+
+  // What a project file needs, as the engine last reported it. The engine owns the real state; this is a copy.
+  private readonly requestedPaths: (string | null)[] = Array.from({ length: TRACK_COUNT }, () => null);
+  private readonly samplePaths: (string | null)[] = Array.from({ length: TRACK_COUNT }, () => null);
+  // Samples a project named but that were not found: kept, so saving again does not lose where they were.
+  private readonly absentPaths: (string | null)[] = Array.from({ length: TRACK_COUNT }, () => null);
+  private readonly paramsOf: SamplerParams[] = Array.from({ length: TRACK_COUNT }, () => DEFAULT_PARAMS);
+  private readonly patternsOf: Pattern[] = Array.from({ length: TRACK_COUNT }, () => emptyPattern(PATTERN_STEPS));
+  private tempo = 120;
+  private metronome = false;
 
   constructor(binaryPath: string, handlers: EngineHandlers) {
     this.binaryPath = binaryPath;
@@ -82,7 +96,66 @@ export class EngineProcess {
   load(track: number, path: string): void {
     if (!Number.isInteger(track) || track < 0 || track >= TRACK_COUNT) return;
     if (/[\r\n]/.test(path)) return; // a newline would smuggle in a second command
+    this.requestedPaths[track] = path; // becomes the track's sample once the engine confirms the load
     this.write(`track ${track} load ${path}`);
+  }
+
+  /** Everything a project file keeps, as the engine last reported it. */
+  snapshot(): Project {
+    return {
+      tempo: this.tempo,
+      metronome: this.metronome,
+      tracks: Array.from({ length: TRACK_COUNT }, (_, i) => ({
+        sample: this.samplePaths[i] ?? this.absentPaths[i]!,
+        params: this.paramsOf[i]!,
+        pattern: this.patternsOf[i]!,
+      })),
+    };
+  }
+
+  /** Rebuilds the engine's state from a project: stops the clock, then replays tracks, patterns and tempo.
+      Returns the names of the samples that could not be found; those tracks keep their pattern and knobs, but are silent. */
+  restore(project: Project): string[] {
+    const missing: string[] = [];
+    this.write("transport stop");
+    this.write("noteOff");
+
+    for (const [index, track] of project.tracks.entries()) {
+      const prefix = `track ${index}`;
+      this.absentPaths[index] = null;
+      if (track.sample !== null && existsSync(track.sample)) {
+        this.load(index, track.sample);
+      } else {
+        this.write(`${prefix} unload`);
+        if (track.sample !== null) {
+          missing.push(basename(track.sample));
+          this.absentPaths[index] = track.sample;
+        }
+      }
+
+      // A fresh region is 0..1, so the ends are set first when they move towards each other.
+      const p = track.params;
+      this.write(`${prefix} set end ${p.end}`);
+      this.write(`${prefix} set start ${p.start}`);
+      this.write(`${prefix} set loopEnd ${p.loopEnd}`);
+      this.write(`${prefix} set loopStart ${p.loopStart}`);
+      this.write(`${prefix} set loop ${p.loop ? 1 : 0}`);
+      this.write(`${prefix} set tune ${p.tune}`);
+      this.write(`${prefix} set gain ${p.gainDb}`);
+      this.write(`${prefix} set beats ${p.beats}`);
+
+      // All 16 steps are written while the pattern is still long enough to hold them.
+      this.write(`${prefix} length ${PATTERN_STEPS}`);
+      this.write(`${prefix} clear`);
+      for (const [step, entry] of track.pattern.entries()) {
+        if (entry) this.write(`${prefix} step ${step} ${entry.note} ${entry.velocity}`);
+      }
+      this.write(`${prefix} length ${track.pattern.length}`);
+    }
+
+    this.write(`tempo ${project.tempo}`);
+    this.write(`metronome ${project.metronome ? "on" : "off"}`);
+    return missing;
   }
 
   stop(): void {
@@ -105,6 +178,8 @@ export class EngineProcess {
       // "transport <playing 0|1> <bpm> <bar> <beat> <metronome 0|1> <step>"
       const match = /^transport ([01]) (\S+) (\d+) (\d+) ([01]) (\d+)$/.exec(line);
       if (match && Number.isFinite(Number(match[2]))) {
+        this.tempo = Number(match[2]);
+        this.metronome = match[5] === "1";
         this.handlers.onTransport({
           playing: match[1] === "1",
           bpm: Number(match[2]),
@@ -124,7 +199,10 @@ export class EngineProcess {
         const match = /^(\d+)\/(\d+)$/.exec(token);
         return match ? { note: Number(match[1]), velocity: Number(match[2]) } : null;
       });
-      if (isTrack(Number(track)) && Number(length) === pattern.length && pattern.length >= 1 && pattern.length <= PATTERN_STEPS) this.handlers.onPattern(Number(track), pattern);
+      if (isTrack(Number(track)) && Number(length) === pattern.length && pattern.length >= 1 && pattern.length <= PATTERN_STEPS) {
+        this.patternsOf[Number(track)] = pattern;
+        this.handlers.onPattern(Number(track), pattern);
+      }
       return true;
     }
 
@@ -134,7 +212,7 @@ export class EngineProcess {
       if (match) {
         const [track, start, end, loopStart, loopEnd, tune, gainDb, beats] = [1, 2, 3, 4, 5, 7, 8, 9].map((i) => Number(match[i]));
         if (isTrack(track) && [start, end, loopStart, loopEnd, tune, gainDb, beats].every(Number.isFinite)) {
-          this.handlers.onParams(track, {
+          const params: SamplerParams = {
             start: start!,
             end: end!,
             loopStart: loopStart!,
@@ -143,8 +221,19 @@ export class EngineProcess {
             tune: tune!,
             gainDb: gainDb!,
             beats: beats!,
-          });
+          };
+          this.paramsOf[track] = params;
+          this.handlers.onParams(track, params);
         }
+      }
+      return true;
+    }
+
+    if (line.startsWith("unloaded ")) {
+      const track = Number(line.slice("unloaded ".length));
+      if (isTrack(track)) {
+        this.samplePaths[track] = null;
+        this.handlers.onSample(track, null);
       }
       return true;
     }
@@ -170,6 +259,8 @@ export class EngineProcess {
       this.pendingInfo = null;
 
       if (pending && pending.track === track && isTrack(track) && values.length === count * 2 && values.every(Number.isFinite)) {
+        this.samplePaths[track] = this.requestedPaths[track]!;
+        this.absentPaths[track] = null;
         this.handlers.onSample(track, { ...pending.info, peakMin: values.slice(0, count), peakMax: values.slice(count) });
       }
       return true;
