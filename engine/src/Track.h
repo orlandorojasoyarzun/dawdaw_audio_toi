@@ -4,6 +4,7 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include "Pattern.h"
 #include "Peaks.h"
 #include "SampleParams.h"
 #include "SampleVoice.h"
@@ -102,6 +103,10 @@ public:
         return positions;
     }
 
+    /** The steps this track plays by itself while the transport runs. */
+    Pattern& pattern() { return steps; }
+    const Pattern& pattern() const { return steps; }
+
     /** True once a file has been loaded into this track. Safe to call from any thread. */
     bool hasSample() const { return loaded_.load(); }
 
@@ -110,6 +115,12 @@ public:
     void triggerAt (int note, int velocity, int offset)
     {
         triggers.addEvent (juce::MidiMessage::noteOn (1, note, static_cast<juce::uint8> (velocity)), offset);
+    }
+
+    /** Releases a note inside the block that is about to render. Audio thread only. */
+    void releaseAt (int note, int offset)
+    {
+        triggers.addEvent (juce::MidiMessage::noteOff (1, note), offset);
     }
 
     /** Call before audio starts, and again whenever the sample rate changes. Not from the audio thread. */
@@ -145,6 +156,7 @@ private:
     static constexpr int rootNote = 60;
     static constexpr double maxSampleSeconds = 60.0;
 
+    Pattern steps;
     SampleParams params; // declared before the synth: the voices keep a reference to it
     juce::AudioFormatManager formats;
     juce::Synthesiser synth;

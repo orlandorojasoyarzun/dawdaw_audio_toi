@@ -1,12 +1,14 @@
 #include <tracktion_engine/tracktion_engine.h>
 
 #include "Mixer.h"
+#include "PatternGenerator.h"
 
 #include <array>
 #include <iomanip>
 #include <atomic>
 #include <iostream>
 #include <mutex>
+#include <random>
 #include <sstream>
 #include <string>
 
@@ -93,13 +95,32 @@ void printParams (int track, const SampleParams& params)
 }
 
 // The clock, sent after every transport change and, while it runs, at every beat:
-//   transport <playing 0|1> <bpm> <bar> <beat> <metronome 0|1>      (bar and beat count from 1, 4/4)
+//   transport <playing 0|1> <bpm> <bar> <beat> <metronome 0|1> <step>
+//        bar and beat count from 1, in 4/4; step counts sixteenths since play. Sent at every sixteenth.
 std::string transportLine (const TransportState& state)
 {
     std::ostringstream out;
     out << "transport " << (state.playing ? 1 : 0) << ' ' << std::fixed << std::setprecision (1) << state.bpm
-        << ' ' << state.bar << ' ' << state.beat << ' ' << (state.metronome ? 1 : 0);
+        << ' ' << state.bar << ' ' << state.beat << ' ' << (state.metronome ? 1 : 0) << ' ' << state.step;
     return out.str();
+}
+
+// A track's pattern, sent after every change to it:
+//   pattern <track> <length> <one entry per step, length of them>
+//   each entry is "-" (off) or "<note>/<velocity>", e.g. 60/100
+void printPattern (int track, const Pattern& pattern)
+{
+    std::ostringstream out;
+    out << "pattern " << track << ' ' << pattern.length();
+    for (int i = 0; i < pattern.length(); ++i)
+    {
+        const auto step = pattern.step (i);
+        if (step.active)
+            out << ' ' << step.note << '/' << step.velocity;
+        else
+            out << " -";
+    }
+    emit (out.str());
 }
 
 // Reads an optional integer argument, e.g. the "60" in "noteOn 60". Keeps `value` if absent.
@@ -182,6 +203,14 @@ private:
 //   track <n> set <start|end|loopStart|loopEnd|tune|gain|loop|beats> <number>
 //        positions are 0..1 of the file, tune is in semitones, gain in dB, loop is 0 or 1,
 //        beats is how many beats start..end lasts (0 = off: the sample keeps its own speed)
+//   track <n> step <0-15> <note 0-127> [velocity 1-127]     turn a step of the pattern on (or change it)
+//   track <n> step <0-15> off                               turn it off
+//   track <n> clear                                         turn the whole pattern off
+//   track <n> length <1-16>                                 how many steps the pattern plays before starting over
+//   track <n> random <density 0-100> <scale> <low> <high> [root 0-11] [seed]
+//        fill the pattern with random notes; scale is chromatic, major, minor, pentatonic or blues,
+//        low and high are note numbers, root is the key (0 = C). Answers "ok random <seed>": the same seed
+//        with the same settings gives the same pattern.
 //   track <n> noteOn <note 0-127> [velocity 1-127]      track <n> noteOff [note]   (no note = release the track)
 // Global commands:
 //   noteOff                                   release every note on every track
@@ -239,7 +268,7 @@ int main()
             in >> command;
         }
 
-        const bool needsTrack = command == "load" || command == "set" || command == "noteOn";
+        const bool needsTrack = command == "load" || command == "set" || command == "noteOn" || command == "step" || command == "clear" || command == "random" || command == "length";
         if (needsTrack && track == nullptr)
         {
             emit ("error " + command + " needs a track: track <0-" + std::to_string (Mixer::numTracks - 1) + "> " + command);
@@ -290,6 +319,95 @@ int main()
                 reply << "ok " << name << ' ' << applied; // the value after clamping, not the one asked for
                 emit (reply.str());
             }
+        }
+        else if (command == "step")
+        {
+            int index = -1;
+            std::string what;
+            in >> index >> what;
+
+            if (index < 0 || index >= Pattern::numSteps)
+            {
+                emit ("error step must be from 0 to " + std::to_string (Pattern::numSteps - 1));
+            }
+            else if (what == "off")
+            {
+                track->pattern().clearStep (index);
+                printPattern (trackIndex, track->pattern());
+                emit ("ok step " + std::to_string (index) + " off");
+            }
+            else
+            {
+                std::istringstream rest (what);
+                int note = -1;
+                int velocity = 100;
+                if (! (rest >> note) || note < 0 || note > 127 || ! readOptionalInt (in, velocity))
+                {
+                    emit ("error step expects off or a note 0-127 and an optional velocity");
+                }
+                else
+                {
+                    track->pattern().set (index, note, juce::jlimit (1, 127, velocity));
+                    printPattern (trackIndex, track->pattern());
+                    emit ("ok step " + std::to_string (index) + " " + std::to_string (note));
+                }
+            }
+        }
+        else if (command == "random")
+        {
+            int density = 0;
+            std::string scale;
+            int low = 0;
+            int high = 0;
+            int root = 0;
+            long long seedValue = -1;
+
+            if (! (in >> density >> scale >> low >> high) || ! readOptionalInt (in, root))
+            {
+                emit ("error random expects: <density 0-100> <scale> <low> <high> [root] [seed]");
+            }
+            else
+            {
+                in >> std::ws;
+                if (! in.eof() && ! (in >> seedValue))
+                {
+                    emit ("error random seed must be a number");
+                    continue;
+                }
+
+                const auto seed = seedValue >= 0 ? static_cast<unsigned int> (seedValue) : std::random_device{}();
+                if (const auto error = PatternGenerator::generate (track->pattern(), juce::jlimit (0, 100, density), scale,
+                                                                   low, high, juce::jlimit (0, 11, root), seed);
+                    error.isNotEmpty())
+                {
+                    emit ("error " + error.toStdString());
+                }
+                else
+                {
+                    printPattern (trackIndex, track->pattern());
+                    emit ("ok random " + std::to_string (seed));
+                }
+            }
+        }
+        else if (command == "length")
+        {
+            int steps = 0;
+            if (! (in >> steps))
+            {
+                emit ("error length expects a number");
+            }
+            else
+            {
+                const int applied = track->pattern().setLength (steps); // clamped to 1..16
+                printPattern (trackIndex, track->pattern());
+                emit ("ok length " + std::to_string (applied));
+            }
+        }
+        else if (command == "clear")
+        {
+            track->pattern().clear();
+            printPattern (trackIndex, track->pattern());
+            emit ("ok clear");
         }
         else if (command == "noteOn")
         {

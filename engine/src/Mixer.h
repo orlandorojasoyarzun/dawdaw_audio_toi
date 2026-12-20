@@ -7,6 +7,7 @@
 #include "TransportClock.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <memory>
@@ -20,10 +21,13 @@ struct TransportState
     int bar = 1;
     int beat = 1;
     bool metronome = false;
+    int step = 0; // sixteenths since play; a track with a pattern of length L is on step (step % L)
 };
 
 /** The one audio callback: every track adds its sound to the output, then the master gain is applied.
-    It also owns the clock. The clock counts audio samples, so everything it starts is sample-exact. */
+    It also owns the clock. The clock counts audio samples, so everything it starts is sample-exact:
+    the first notes at play, the steps of every pattern and the metronome all come from the same
+    list of sixteenth-note boundaries. */
 class Mixer : public juce::AudioIODeviceCallback
 {
 public:
@@ -36,6 +40,7 @@ public:
     {
         for (int i = 0; i < numTracks; ++i)
             tracks.push_back (std::make_unique<Track> (clock)); // every voice reads the tempo from the clock
+        held.fill (-1);
     }
 
     /** `index` must be 0..numTracks-1. */
@@ -58,8 +63,8 @@ public:
         return bpm;
     }
 
-    /** Starts the clock at bar 1 and every track that has a sample, all in the same instant.
-        Does nothing if it is already running. */
+    /** Starts the clock at bar 1. Every track with a pattern plays its pattern; every other track that has
+        a sample plays it once from the start. All in the same instant. Does nothing if already running. */
     void play() { playRequested.store (true); }
 
     /** Stops the clock and releases every note. */
@@ -80,6 +85,7 @@ public:
         const auto beats = static_cast<long long> (std::floor (beatsPlayed.load()));
         state.bar = static_cast<int> (beats / beatsPerBar) + 1;
         state.beat = static_cast<int> (beats % beatsPerBar) + 1;
+        state.step = static_cast<int> (std::floor (beatsPlayed.load() / stepBeats));
         return state;
     }
 
@@ -115,19 +121,25 @@ public:
         {
             running = false;
             playingFlag.store (false);
+            held.fill (-1);
         }
 
-        // A play request starts at sample 0 of this block: every track gets its note at the same offset.
+        // A play request starts at sample 0 of this block: every track gets its first note at the same offset.
         if (playRequested.exchange (false) && ! running)
         {
             running = true;
             beatPosition = 0.0;
-            lastBeat = -1;
+            nextStep = 0;
             playingFlag.store (true);
+
+            // A track with a pattern follows it (step 0 is triggered below); the others play their sample once.
             for (auto& t : tracks)
-                if (t->hasSample())
+                if (t->hasSample() && ! t->pattern().any())
                     t->triggerAt (startNote, startVelocity, 0);
         }
+
+        if (running)
+            scheduleSteps (numSamples);
 
         for (auto& t : tracks)
             t->addNextBlock (stereo, numSamples);
@@ -135,27 +147,78 @@ public:
         stereo.applyGain (masterGain);
 
         if (running)
-            advanceClock (stereo, numSamples);
+            mixClickAndAdvance (stereo, numSamples);
     }
 
 private:
-    // Moves the clock on by one block and mixes the metronome click in at the exact sample of each beat.
-    void advanceClock (juce::AudioBuffer<float>& stereo, int numSamples)
+    static constexpr double stepBeats = 0.25; // a sixteenth note
+    static constexpr double gate = 0.9;       // a note lasts this much of its step, then is released
+
+    // Which sample of this block a point in time (in beats) falls on.
+    int offsetOf (double beat, double beatsPerSample, int numSamples) const
+    {
+        return juce::jlimit (0, numSamples - 1, static_cast<int> (std::ceil ((beat - beatPosition) / beatsPerSample)));
+    }
+
+    // Starts every note that falls inside this block, at its exact sample: the steps of the patterns, and the
+    // metronome click on each beat. A note is released a little before the next step.
+    void scheduleSteps (int numSamples)
     {
         const double beatsPerSample = clock.blockBpm / (60.0 * sampleRate);
-        const bool clickOn = metronomeOn.load();
+        const double blockEnd = beatPosition + numSamples * beatsPerSample;
+
+        for (int t = 0; t < numTracks; ++t)
+        {
+            const auto i = static_cast<size_t> (t);
+            if (held[i] >= 0 && releaseBeat[i] < blockEnd)
+            {
+                tracks[i]->releaseAt (held[i], offsetOf (releaseBeat[i], beatsPerSample, numSamples));
+                held[i] = -1;
+            }
+        }
+
+        while (static_cast<double> (nextStep) * stepBeats < blockEnd)
+        {
+            const double beat = static_cast<double> (nextStep) * stepBeats;
+            const int offset = offsetOf (beat, beatsPerSample, numSamples);
+            const int barStep = static_cast<int> (nextStep % Pattern::numSteps); // the sixteenth inside the bar
+
+            for (int t = 0; t < numTracks; ++t)
+            {
+                const auto i = static_cast<size_t> (t);
+                if (held[i] >= 0) // never leave a note hanging into the next step
+                {
+                    tracks[i]->releaseAt (held[i], offset);
+                    held[i] = -1;
+                }
+
+                // Each track wraps at its own length, so a shorter pattern starts over sooner.
+                const int index = static_cast<int> (nextStep % tracks[i]->pattern().length());
+                if (const auto step = tracks[i]->pattern().step (index); step.active && tracks[i]->hasSample())
+                {
+                    tracks[i]->triggerAt (step.note, step.velocity, offset);
+                    held[i] = step.note;
+                    releaseBeat[i] = beat + gate * stepBeats;
+                }
+            }
+
+            if (barStep % 4 == 0 && metronomeOn.load())
+                clickAt = offset, clickAccent = barStep == 0;
+
+            ++nextStep;
+        }
+    }
+
+    // Moves the clock on by one block and mixes the metronome click in where scheduleSteps put it.
+    void mixClickAndAdvance (juce::AudioBuffer<float>& stereo, int numSamples)
+    {
         float* left = stereo.getWritePointer (0);
         float* right = stereo.getWritePointer (1);
 
         for (int i = 0; i < numSamples; ++i)
         {
-            const auto beat = static_cast<long long> (std::floor (beatPosition));
-            if (beat != lastBeat)
-            {
-                lastBeat = beat;
-                if (clickOn)
-                    startClick (beat % beatsPerBar == 0);
-            }
+            if (i == clickAt)
+                startClick (clickAccent);
 
             if (clickRemaining > 0)
             {
@@ -166,10 +229,10 @@ private:
                 clickPhase += clickStep;
                 --clickRemaining;
             }
-
-            beatPosition += beatsPerSample;
         }
 
+        clickAt = -1;
+        beatPosition += numSamples * clock.blockBpm / (60.0 * sampleRate);
         beatsPlayed.store (beatPosition);
     }
 
@@ -197,12 +260,17 @@ private:
     std::atomic<bool> metronomeOn { false };
     std::atomic<bool> playingFlag { false };
     std::atomic<double> beatsPlayed { 0.0 };
+    static_assert (std::atomic<double>::is_always_lock_free);
 
     // Audio thread only.
     double sampleRate = 44100.0;
     bool running = false;
-    double beatPosition = 0.0; // beats since play, fractional
-    long long lastBeat = -1;
+    double beatPosition = 0.0;  // beats since play, fractional, at the start of the block being rendered
+    long long nextStep = 0;     // the next sixteenth to schedule, counted from play
+    std::array<int, numTracks> held;            // the note each track's pattern is holding, or -1
+    std::array<double, numTracks> releaseBeat {}; // when to let it go
+    int clickAt = -1;           // sample of the current block where a click starts, or -1
+    bool clickAccent = false;
     int clickLength = 0;
     int clickRemaining = 0;
     float clickPhase = 0.0f;
