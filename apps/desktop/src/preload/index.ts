@@ -12,19 +12,19 @@ contextBridge.exposeInMainWorld("dawdaw", {
   },
   engine: {
     send: (command: string): void => ipcRenderer.send("engine:send", command),
-    openSample: (): Promise<void> => ipcRenderer.invoke("engine:open-sample"),
-    onSample: (callback: (sample: LoadedSample) => void): (() => void) => {
-      const listener = (_event: IpcRendererEvent, sample: LoadedSample) => callback(sample);
+    openSample: (track: number): Promise<void> => ipcRenderer.invoke("engine:open-sample", track),
+    onSample: (callback: (track: number, sample: LoadedSample) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, track: number, sample: LoadedSample) => callback(track, sample);
       ipcRenderer.on("engine:sample", listener);
       return () => ipcRenderer.removeListener("engine:sample", listener);
     },
-    onParams: (callback: (params: SamplerParams) => void): (() => void) => {
-      const listener = (_event: IpcRendererEvent, params: SamplerParams) => callback(params);
+    onParams: (callback: (track: number, params: SamplerParams) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, track: number, params: SamplerParams) => callback(track, params);
       ipcRenderer.on("engine:params", listener);
       return () => ipcRenderer.removeListener("engine:params", listener);
     },
-    onPlayhead: (callback: (positions: number[]) => void): (() => void) => {
-      const listener = (_event: IpcRendererEvent, positions: number[]) => callback(positions);
+    onPlayhead: (callback: (track: number, positions: number[]) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, track: number, positions: number[]) => callback(track, positions);
       ipcRenderer.on("engine:playhead", listener);
       return () => ipcRenderer.removeListener("engine:playhead", listener);
     },

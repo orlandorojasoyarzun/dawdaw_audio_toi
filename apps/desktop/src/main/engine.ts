@@ -1,21 +1,22 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 
-import type { LoadedSample, SamplerParams } from "../shared/sample";
+import { TRACK_COUNT, type LoadedSample, type SamplerParams } from "../shared/sample";
 
 // The only commands the renderer is allowed to forward to the engine.
 // "load" is deliberately missing: only the main process may tell the engine which file to read.
 // "set" takes a plain decimal number; the engine clamps it to the parameter's range.
+// Everything about one track starts with "track <0-7>"; a bare "noteOff" releases every track.
 const ALLOWED_COMMAND =
-  /^(noteOn \d{1,3}( \d{1,3})?|noteOff( \d{1,3})?|buffer \d{2,4}|set (start|end|loopStart|loopEnd|tune|gain) -?\d{1,3}(\.\d{1,4})?|set loop [01])$/;
+  /^(track [0-7] (noteOn \d{1,3}( \d{1,3})?|noteOff( \d{1,3})?|set (start|end|loopStart|loopEnd|tune|gain) -?\d{1,3}(\.\d{1,4})?|set loop [01])|noteOff|buffer \d{2,4})$/;
 
 /** What the engine reports on its own, without being asked. */
 export interface EngineHandlers {
-  onSample(sample: LoadedSample): void;
-  /** The knob values, after every change and after every load. */
-  onParams(params: SamplerParams): void;
-  /** Where each sounding note is in the sample, 0..1. Empty when nothing is sounding. */
-  onPlayhead(positions: number[]): void;
+  onSample(track: number, sample: LoadedSample): void;
+  /** The knob values of a track, after every change and after every load. */
+  onParams(track: number, params: SamplerParams): void;
+  /** Where each sounding note of a track is in its sample, 0..1. Empty when the track is silent. */
+  onPlayhead(track: number, positions: number[]): void;
 }
 
 /** Runs the C++ audio engine as a child process and talks to it in text lines over stdio. */
@@ -25,7 +26,7 @@ export class EngineProcess {
   private readonly binaryPath: string;
   private readonly handlers: EngineHandlers;
   // The "sample" line arrives first; it waits here for the "peaks" line that completes it.
-  private pendingInfo: Omit<LoadedSample, "peakMin" | "peakMax"> | null = null;
+  private pendingInfo: { track: number; info: Omit<LoadedSample, "peakMin" | "peakMax"> } | null = null;
 
   constructor(binaryPath: string, handlers: EngineHandlers) {
     this.binaryPath = binaryPath;
@@ -52,7 +53,7 @@ export class EngineProcess {
       if (buffer) this.send(`buffer ${buffer}`);
       // Same idea: DAWDAW_SAMPLE=/path/to/file.wav pnpm dev starts with a sample already loaded.
       const sample = process.env["DAWDAW_SAMPLE"];
-      if (sample) this.load(sample);
+      if (sample) this.load(0, sample);
     });
     child.stderr.on("data", (data) => console.error(`[engine] ${String(data).trimEnd()}`));
 
@@ -72,10 +73,11 @@ export class EngineProcess {
     this.write(command);
   }
 
-  /** Asks the engine to load an audio file. Only call this with a path the user picked. */
-  load(path: string): void {
+  /** Asks the engine to load an audio file into a track. Only call this with a path the user picked. */
+  load(track: number, path: string): void {
+    if (!Number.isInteger(track) || track < 0 || track >= TRACK_COUNT) return;
     if (/[\r\n]/.test(path)) return; // a newline would smuggle in a second command
-    this.write(`load ${path}`);
+    this.write(`track ${track} load ${path}`);
   }
 
   stop(): void {
@@ -88,24 +90,24 @@ export class EngineProcess {
   /** Handles the event lines the engine prints on its own. Returns true if the line was one. */
   private handleEvent(line: string): boolean {
     if (line.startsWith("playhead ")) {
-      // "playhead <count> <position>..." -- the count is redundant, the positions are what matter.
-      const positions = line.split(" ").slice(2).map(Number);
-      if (positions.every(Number.isFinite)) this.handlers.onPlayhead(positions);
+      // "playhead <track> <count> <position>..." -- the count is redundant, the positions are what matter.
+      const [, track, , ...positions] = line.split(" ").map(Number);
+      if (isTrack(track) && positions.every(Number.isFinite)) this.handlers.onPlayhead(track, positions);
       return true;
     }
 
     if (line.startsWith("params ")) {
-      // "params <start> <end> <loopStart> <loopEnd> <loop 0|1> <tune> <gain dB>"
-      const match = /^params (\S+) (\S+) (\S+) (\S+) ([01]) (\S+) (\S+)$/.exec(line);
+      // "params <track> <start> <end> <loopStart> <loopEnd> <loop 0|1> <tune> <gain dB>"
+      const match = /^params (\d+) (\S+) (\S+) (\S+) (\S+) ([01]) (\S+) (\S+)$/.exec(line);
       if (match) {
-        const [start, end, loopStart, loopEnd, tune, gainDb] = [1, 2, 3, 4, 6, 7].map((i) => Number(match[i]));
-        if ([start, end, loopStart, loopEnd, tune, gainDb].every(Number.isFinite)) {
-          this.handlers.onParams({
+        const [track, start, end, loopStart, loopEnd, tune, gainDb] = [1, 2, 3, 4, 5, 7, 8].map((i) => Number(match[i]));
+        if (isTrack(track) && [start, end, loopStart, loopEnd, tune, gainDb].every(Number.isFinite)) {
+          this.handlers.onParams(track, {
             start: start!,
             end: end!,
             loopStart: loopStart!,
             loopEnd: loopEnd!,
-            loop: match[5] === "1",
+            loop: match[6] === "1",
             tune: tune!,
             gainDb: gainDb!,
           });
@@ -115,22 +117,27 @@ export class EngineProcess {
     }
 
     if (line.startsWith("sample ")) {
-      const match = /^sample (\S+) (\S+) (\d+) (.+)$/.exec(line);
+      const match = /^sample (\d+) (\S+) (\S+) (\d+) (.+)$/.exec(line);
       this.pendingInfo = match
-        ? { seconds: Number(match[1]), sampleRate: Number(match[2]), channels: Number(match[3]), name: match[4]! }
+        ? {
+            track: Number(match[1]),
+            info: { seconds: Number(match[2]), sampleRate: Number(match[3]), channels: Number(match[4]), name: match[5]! },
+          }
         : null;
       return true;
     }
 
     if (line.startsWith("peaks ")) {
+      // "peaks <track> <N> <N lowest> <N highest>"
       const parts = line.split(" ");
-      const count = Number(parts[1]);
-      const values = parts.slice(2).map(Number);
-      const info = this.pendingInfo;
+      const track = Number(parts[1]);
+      const count = Number(parts[2]);
+      const values = parts.slice(3).map(Number);
+      const pending = this.pendingInfo;
       this.pendingInfo = null;
 
-      if (info && values.length === count * 2 && values.every(Number.isFinite)) {
-        this.handlers.onSample({ ...info, peakMin: values.slice(0, count), peakMax: values.slice(count) });
+      if (pending && pending.track === track && isTrack(track) && values.length === count * 2 && values.every(Number.isFinite)) {
+        this.handlers.onSample(track, { ...pending.info, peakMin: values.slice(0, count), peakMax: values.slice(count) });
       }
       return true;
     }
@@ -143,4 +150,8 @@ export class EngineProcess {
     if (!this.ready || !this.child) return;
     this.child.stdin.write(`${line}\n`);
   }
+}
+
+function isTrack(value: number | undefined): value is number {
+  return value !== undefined && Number.isInteger(value) && value >= 0 && value < TRACK_COUNT;
 }

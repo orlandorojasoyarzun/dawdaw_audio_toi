@@ -1,12 +1,13 @@
+import { TRACK_COUNT } from "../../../shared/sample.ts";
 import type { Framebuffer } from "./gfx.ts";
 import { CELL_H, CELL_W, GRID, INK, PAPER, SCREEN_W, SHADOW } from "./theme.ts";
-
-export const TRACK_COUNT = 8;
 
 /** What the Arrangement screen needs to know. */
 export interface ArrangementView {
   /** The selected track, 0-based. */
   track: number;
+  /** The name of the sample on each track, or null while the track is empty. */
+  names: readonly (string | null)[];
 }
 
 // Layout, in text rows (12 px each) and columns (8 px each).
@@ -42,7 +43,7 @@ export function drawArrangement(fb: Framebuffer, view: ArrangementView): void {
     const y = row * CELL_H;
     const selected = t === view.track;
 
-    fb.text(0, row, ` TRACK ${t + 1}`.padEnd(NAME_COLS), selected ? PAPER : INK, selected ? INK : PAPER);
+    fb.text(0, row, ` ${t + 1} ${view.names[t] ?? "EMPTY"}`.slice(0, NAME_COLS - 1).padEnd(NAME_COLS), selected ? PAPER : INK, selected ? INK : PAPER);
     fb.dottedH(0, y + TRACK_ROWS * CELL_H - 1, SCREEN_W, GRID);
     if (selected) fb.dither(TIMELINE_X, y, SCREEN_W - TIMELINE_X, TRACK_ROWS * CELL_H - 1, GRID);
   }

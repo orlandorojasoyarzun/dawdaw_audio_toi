@@ -41,13 +41,13 @@ function createWindow(): void {
 }
 
 void app.whenReady().then(() => {
-  const toWindows = (channel: string, payload: unknown) => {
-    for (const win of BrowserWindow.getAllWindows()) win.webContents.send(channel, payload);
+  const toWindows = (channel: string, ...payload: unknown[]) => {
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send(channel, ...payload);
   };
   const engine = new EngineProcess(engineBinaryPath(), {
-    onSample: (sample) => toWindows("engine:sample", sample),
-    onParams: (params) => toWindows("engine:params", params),
-    onPlayhead: (positions) => toWindows("engine:playhead", positions),
+    onSample: (track, sample) => toWindows("engine:sample", track, sample),
+    onParams: (track, params) => toWindows("engine:params", track, params),
+    onPlayhead: (track, positions) => toWindows("engine:playhead", track, positions),
   });
   engine.start();
   app.on("before-quit", () => engine.stop());
@@ -56,7 +56,8 @@ void app.whenReady().then(() => {
   ipcMain.on("engine:send", (_event, command: unknown) => engine.send(command));
 
   // The file picker opens here, in the main process, so the renderer never supplies a path.
-  ipcMain.handle("engine:open-sample", async (event) => {
+  ipcMain.handle("engine:open-sample", async (event, track: unknown) => {
+    if (typeof track !== "number") return;
     const parent = BrowserWindow.fromWebContents(event.sender);
     const options: OpenDialogOptions = {
       title: "Open sample",
@@ -66,7 +67,7 @@ void app.whenReady().then(() => {
     const result = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
 
     const path = result.filePaths[0];
-    if (!result.canceled && path) engine.load(path);
+    if (!result.canceled && path) engine.load(track, path);
   });
 
   createWindow();

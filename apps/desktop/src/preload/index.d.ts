@@ -4,16 +4,16 @@ export interface DawdawApi {
   platform: NodeJS.Platform;
   versions: { electron: string; chrome: string; node: string };
   engine: {
-    /** Sends one text command to the audio engine, e.g. "noteOn 60", "noteOff 60" or "set tune 7". */
+    /** Sends one text command to the audio engine, e.g. "track 0 noteOn 60", "track 0 set tune 7" or "noteOff". */
     send(command: string): void;
-    /** Opens the file picker and loads the chosen audio file into the sampler. */
-    openSample(): Promise<void>;
-    /** Called each time the engine finishes loading a sample. Returns a function that unsubscribes. */
-    onSample(callback: (sample: LoadedSample) => void): () => void;
-    /** Called with every knob value each time one changes, and after each load. */
-    onParams(callback: (params: SamplerParams) => void): () => void;
-    /** Called about 50 times a second while notes sound, with each note's position (0..1) in the sample. */
-    onPlayhead(callback: (positions: number[]) => void): () => void;
+    /** Opens the file picker and loads the chosen audio file into the given track (0-based). */
+    openSample(track: number): Promise<void>;
+    /** Called each time the engine finishes loading a sample into a track. Returns a function that unsubscribes. */
+    onSample(callback: (track: number, sample: LoadedSample) => void): () => void;
+    /** Called with a track's knob values each time one changes, and after each load. */
+    onParams(callback: (track: number, params: SamplerParams) => void): () => void;
+    /** Called about 50 times a second while notes sound, with each note's position (0..1) in the sample of a track. */
+    onPlayhead(callback: (track: number, positions: number[]) => void): () => void;
   };
 }
 

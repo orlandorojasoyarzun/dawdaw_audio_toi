@@ -21,6 +21,8 @@ const PIANO_KEYS = new Map<string, number>([
 
 /** What the keys that are not piano keys can ask of the screen. */
 export interface EditorControls {
+  /** The track that keys and files are aimed at, 0-based. */
+  track(): number;
   /** Moves the selection along the parameter bar; wraps around at both ends. */
   selectTab(step: 1 | -1): void;
   /** Nudges the selected parameter; `coarse` is the Shift key. */
@@ -33,11 +35,12 @@ export interface EditorControls {
 
 /** Wires the keyboard to the engine and the editor. Returns a function that removes the listeners. */
 export function installKeyboard(engine: Engine, editor: EditorControls): () => void {
-  // Which note each physical key started, so its release always stops the same note.
-  const held = new Map<string, number>();
+  // Which note each physical key started, and on which track, so its release always stops the same
+  // note even if the selected track changed while the key was down.
+  const held = new Map<string, { note: number; track: number }>();
 
   const releaseAll = () => {
-    for (const note of held.values()) engine.send(`noteOff ${note}`);
+    for (const { note, track } of held.values()) engine.send(`track ${track} noteOff ${note}`);
     held.clear();
   };
 
@@ -73,7 +76,7 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
     if (event.code === "KeyO") {
       // The file dialog swallows key-up events, so stop everything first.
       releaseAll();
-      void engine.openSample();
+      void engine.openSample(editor.track());
       return;
     }
 
@@ -81,16 +84,17 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
     if (offset === undefined || held.has(event.code)) return;
 
     const note = BASE_NOTE + offset;
-    held.set(event.code, note);
-    engine.send(`noteOn ${note}`);
+    const track = editor.track();
+    held.set(event.code, { note, track });
+    engine.send(`track ${track} noteOn ${note}`);
   };
 
   const release = (event: KeyboardEvent) => {
-    const note = held.get(event.code);
-    if (note === undefined) return;
+    const key = held.get(event.code);
+    if (key === undefined) return;
 
     held.delete(event.code);
-    engine.send(`noteOff ${note}`);
+    engine.send(`track ${key.track} noteOff ${key.note}`);
   };
 
   addEventListener("keydown", press);

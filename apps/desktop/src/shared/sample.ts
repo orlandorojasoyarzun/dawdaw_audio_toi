@@ -1,3 +1,6 @@
+/** How many tracks the engine has. Tracks are numbered from 0. */
+export const TRACK_COUNT = 8;
+
 /** A sample the engine has loaded, as the UI sees it. */
 export interface LoadedSample {
   name: string;

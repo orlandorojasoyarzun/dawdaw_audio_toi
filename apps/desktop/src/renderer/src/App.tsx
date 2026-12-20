@@ -1,11 +1,11 @@
 import { useEffect, useRef } from "react";
 
-import type { LoadedSample, SamplerParams } from "../../shared/sample.ts";
+import { TRACK_COUNT, type LoadedSample, type SamplerParams } from "../../shared/sample.ts";
 import { installKeyboard } from "./keyboard.ts";
 import { installMouse } from "./mouse.ts";
 import { DEFAULT_PARAMS, PARAM_TABS, stepCommand } from "./parameters.ts";
 import { Framebuffer } from "./screen/gfx.ts";
-import { TRACK_COUNT, drawArrangement } from "./screen/arrangement.ts";
+import { drawArrangement } from "./screen/arrangement.ts";
 import { drawSampleEditor } from "./screen/sampleEditor.ts";
 import { SCREEN_H, SCREEN_W } from "./screen/theme.ts";
 
@@ -18,16 +18,19 @@ export function App() {
     const { engine } = window.dawdaw;
 
     // What the screen shows. Kept outside React state: playheads change ~50 times a second.
-    let sample: LoadedSample | null = null;
-    let params: SamplerParams = DEFAULT_PARAMS;
-    let playheads: number[] = [];
+    // One entry per track; the Sample screen shows the selected one.
+    const samples: (LoadedSample | null)[] = Array.from({ length: TRACK_COUNT }, () => null);
+    const paramsOf: SamplerParams[] = Array.from({ length: TRACK_COUNT }, () => DEFAULT_PARAMS);
+    const playheadsOf: number[][] = Array.from({ length: TRACK_COUNT }, () => []);
+    // True from the moment Space starts a note on a track until the engine reports silence there. The
+    // playheads alone are not enough: they take up to 20 ms to show the note, and a quick second
+    // press would start another one.
+    const latchedOf: boolean[] = Array.from({ length: TRACK_COUNT }, () => false);
     let tab = 0;
-    let track = 0;
+    let track = 0; // the selected track, 0-based
     let view: "sample" | "arrangement" = "sample";
-    // True from the moment Space starts a note until the engine reports silence. The playheads
-    // alone are not enough: they take up to 20 ms to show the note, and a quick second press
-    // would start another one.
-    let latched = false;
+    // The selected track's state, as the Sample screen draws it.
+    const current = () => ({ sample: samples[track]!, params: paramsOf[track]!, playheads: playheadsOf[track]!, tab });
 
     const fb = new Framebuffer();
     const image = ctx.createImageData(SCREEN_W, SCREEN_H);
@@ -39,26 +42,26 @@ export function App() {
       frameQueued = true;
       requestAnimationFrame(() => {
         frameQueued = false;
-        if (view === "sample") drawSampleEditor(fb, { sample, params, playheads, tab });
-        else drawArrangement(fb, { track });
+        if (view === "sample") drawSampleEditor(fb, current());
+        else drawArrangement(fb, { track, names: samples.map((sample) => sample?.name ?? null) });
         fb.toRgba(image.data);
         ctx.putImageData(image, 0, 0);
       });
     };
     redraw();
 
-    const stopSample = engine.onSample((loaded) => {
-      sample = loaded;
-      playheads = [];
+    const stopSample = engine.onSample((index, loaded) => {
+      samples[index] = loaded;
+      playheadsOf[index] = [];
       redraw();
     });
-    const stopParams = engine.onParams((latest) => {
-      params = latest;
+    const stopParams = engine.onParams((index, latest) => {
+      paramsOf[index] = latest;
       redraw();
     });
-    const stopPlayhead = engine.onPlayhead((positions) => {
-      playheads = positions;
-      if (positions.length === 0) latched = false; // the note ended on its own, or was stopped
+    const stopPlayhead = engine.onPlayhead((index, positions) => {
+      playheadsOf[index] = positions;
+      if (positions.length === 0) latchedOf[index] = false; // the note ended on its own, or was stopped
       redraw();
     });
 
@@ -73,17 +76,18 @@ export function App() {
       redraw();
     };
     const togglePlay = () => {
-      if (!sample) return;
-      if (latched || playheads.length > 0) {
-        latched = false;
-        engine.send("noteOff"); // no note number: releases everything, piano keys included
+      if (!samples[track]) return;
+      if (latchedOf[track] || playheadsOf[track]!.length > 0) {
+        latchedOf[track] = false;
+        engine.send(`track ${track} noteOff`); // no note number: releases the whole track, piano keys included
       } else {
-        latched = true;
-        engine.send("noteOn 60"); // middle C plays the file at its original pitch
+        latchedOf[track] = true;
+        engine.send(`track ${track} noteOn 60`); // middle C plays the file at its original pitch
       }
     };
 
     const stopKeyboard = installKeyboard(engine, {
+      track: () => track,
       selectTab: (step) => view === "sample" && selectTab((tab + step + PARAM_TABS.length) % PARAM_TABS.length),
       adjust(direction, coarse) {
         // Positions are fractions of a file, so they mean nothing until one is loaded.
@@ -93,8 +97,8 @@ export function App() {
           redraw();
           return;
         }
-        if (!sample) return;
-        engine.send(stepCommand(PARAM_TABS[tab]!, params, direction, coarse));
+        if (!samples[track]) return;
+        engine.send(`track ${track} ${stepCommand(PARAM_TABS[tab]!, paramsOf[track]!, direction, coarse)}`);
       },
       toggleView,
       togglePlay,
@@ -102,16 +106,16 @@ export function App() {
 
     const stopMouse = installMouse(canvas, {
       enabled: () => view === "sample",
-      view: () => ({ sample, params, playheads, tab }),
+      view: current,
       selectTab,
       toggleLoop() {
-        if (!sample) return;
-        engine.send(stepCommand(PARAM_TABS.find((t) => t.kind === "switch")!, params, 1, false));
+        if (!samples[track]) return;
+        engine.send(`track ${track} ${stepCommand(PARAM_TABS.find((t) => t.kind === "switch")!, paramsOf[track]!, 1, false)}`);
       },
       togglePlay,
       setPosition(index, fraction) {
-        if (!sample) return;
-        engine.send(`set ${PARAM_TABS[index]!.engineName} ${fraction.toFixed(4)}`);
+        if (!samples[track]) return;
+        engine.send(`track ${track} set ${PARAM_TABS[index]!.engineName} ${fraction.toFixed(4)}`);
       },
     });
 
