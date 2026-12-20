@@ -75,6 +75,16 @@ public:
         return {};
     }
 
+    /** Empties the track: stops every note and forgets the file. The pattern is left alone.
+        Call from the command thread, like load. */
+    void unload()
+    {
+        synth.allNotesOff (0, false);
+        synth.clearSounds();
+        params.resetRegion();
+        loaded_.store (false);
+    }
+
     // Safe to call from any thread: messages wait in a queue until the audio thread takes them.
     void noteOn (int note, int velocity)
     {

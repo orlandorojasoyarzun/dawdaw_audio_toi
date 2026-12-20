@@ -200,6 +200,7 @@ private:
 // Commands arrive as one text line each on stdin:
 // Commands for one track start with "track <0-7>":
 //   track <n> load <path to an audio file>
+//   track <n> unload                                        empty the track (answers "unloaded <n>")
 //   track <n> set <start|end|loopStart|loopEnd|tune|gain|loop|beats> <number>
 //        positions are 0..1 of the file, tune is in semitones, gain in dB, loop is 0 or 1,
 //        beats is how many beats start..end lasts (0 = off: the sample keeps its own speed)
@@ -268,7 +269,7 @@ int main()
             in >> command;
         }
 
-        const bool needsTrack = command == "load" || command == "set" || command == "noteOn" || command == "step" || command == "clear" || command == "random" || command == "length";
+        const bool needsTrack = command == "load" || command == "unload" || command == "set" || command == "noteOn" || command == "step" || command == "clear" || command == "random" || command == "length";
         if (needsTrack && track == nullptr)
         {
             emit ("error " + command + " needs a track: track <0-" + std::to_string (Mixer::numTracks - 1) + "> " + command);
@@ -297,6 +298,13 @@ int main()
                           << " s of " << loaded.fullSeconds << " s)";
                 emit (reply.str());
             }
+        }
+        else if (command == "unload")
+        {
+            track->unload();
+            printParams (trackIndex, track->parameters());
+            emit ("unloaded " + std::to_string (trackIndex));
+            emit ("ok unloaded");
         }
         else if (command == "set")
         {
