@@ -170,7 +170,7 @@ public:
 
             // A track with a pattern follows it (step 0 is triggered below); the others play their sample once.
             for (auto& t : tracks)
-                if (t->hasSample() && ! t->pattern().any())
+                if (t->hasSample() && ! t->hasClips() && ! t->pattern().any())
                     t->triggerAt (startNote, startVelocity, 0);
         }
 
@@ -227,6 +227,12 @@ private:
         const double beatsPerSample = clock.blockBpm / (60.0 * sampleRate);
         const double blockEnd = beatPosition + numSamples * beatsPerSample;
 
+        // The song is as long as its last clip, on any track, and then starts over. Tracks without clips ignore it.
+        int songBars = 0;
+        for (const auto& t : tracks)
+            songBars = std::max (songBars, t->clipEndBar());
+        const long long songSteps = static_cast<long long> (songBars) * Pattern::numSteps;
+
         for (int t = 0; t < numTracks; ++t)
         {
             const auto i = static_cast<size_t> (t);
@@ -252,9 +258,22 @@ private:
                     held[i] = -1;
                 }
 
-                // Each track wraps at its own length, so a shorter pattern starts over sooner.
-                const int index = static_cast<int> (nextStep % tracks[i]->pattern().length());
-                if (const auto step = tracks[i]->pattern().step (index); step.active && tracks[i]->hasSample())
+                // A track with clips plays the clip that covers this bar; without clips it loops its own pattern,
+                // each track wrapping at its own length, so a shorter pattern starts over sooner.
+                const Pattern* playing = &tracks[i]->pattern();
+                long long position = nextStep;
+                if (tracks[i]->hasClips() && songSteps > 0)
+                {
+                    const long long songStep = nextStep % songSteps;
+                    const Clip* clip = tracks[i]->clipAtBar (static_cast<int> (songStep / Pattern::numSteps));
+                    playing = clip != nullptr ? &clip->pattern : nullptr;
+                    if (clip != nullptr)
+                        position = songStep - static_cast<long long> (clip->startBar.load()) * Pattern::numSteps;
+                }
+
+                const int index = playing != nullptr ? static_cast<int> (position % playing->length()) : 0;
+                if (const auto step = playing != nullptr ? playing->step (index) : PatternStep {};
+                    step.active && tracks[i]->hasSample())
                 {
                     tracks[i]->triggerAt (step.note, step.velocity, offset);
                     held[i] = step.note;

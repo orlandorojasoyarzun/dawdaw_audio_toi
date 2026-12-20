@@ -4,12 +4,15 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include "Clip.h"
 #include "Pattern.h"
 #include "Peaks.h"
 #include "SampleParams.h"
 #include "SampleVoice.h"
 #include "TransportClock.h"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <memory>
 #include <vector>
@@ -117,6 +120,118 @@ public:
     Pattern& pattern() { return steps; }
     const Pattern& pattern() const { return steps; }
 
+    // --- Clips: patterns placed on the timeline. A track with at least one clip plays only its clips. ---
+    static constexpr int maxClips = 32;
+    static constexpr int maxBars = 64;
+
+    Clip& clip (int slot) { return clips[static_cast<size_t> (slot)]; }
+    const Clip& clip (int slot) const { return clips[static_cast<size_t> (slot)]; }
+
+    /** Safe to call from any thread. */
+    bool hasClips() const { return clipCount.load() > 0; }
+
+    /** The clip that covers `bar` (0-based), or null. Audio thread safe: no allocation, no locks. */
+    const Clip* clipAtBar (int bar) const
+    {
+        for (const auto& c : clips)
+        {
+            if (! c.used.load())
+                continue;
+            const int start = c.startBar.load();
+            if (bar >= start && bar < start + c.lengthBars.load())
+                return &c;
+        }
+        return nullptr;
+    }
+
+    /** One past the last bar any clip of this track covers; 0 without clips. */
+    int clipEndBar() const
+    {
+        int end = 0;
+        for (const auto& c : clips)
+            if (c.used.load())
+                end = std::max (end, c.startBar.load() + c.lengthBars.load());
+        return end;
+    }
+
+    /** Command thread only. Each returns an error message, or an empty string on success. */
+    juce::String createClip (int slot, int start, int bars)
+    {
+        if (clip (slot).used.load())
+            return "slot " + juce::String (slot) + " is already used";
+        if (const auto error = checkPlace (slot, start, bars); error.isNotEmpty())
+            return error;
+
+        auto& c = clip (slot);
+        c.pattern.clear();
+        c.pattern.setLength (Pattern::numSteps);
+        c.startBar.store (start);
+        c.lengthBars.store (bars);
+        c.used.store (true); // last: only now can the audio thread see it
+        countClips();
+        return {};
+    }
+
+    juce::String deleteClip (int slot)
+    {
+        if (! clip (slot).used.load())
+            return "no clip in slot " + juce::String (slot);
+        clip (slot).used.store (false);
+        countClips();
+        return {};
+    }
+
+    juce::String moveClip (int slot, int start)
+    {
+        auto& c = clip (slot);
+        if (! c.used.load())
+            return "no clip in slot " + juce::String (slot);
+        if (const auto error = checkPlace (slot, start, c.lengthBars.load()); error.isNotEmpty())
+            return error;
+        c.used.store (false); // hidden while its place changes
+        c.startBar.store (start);
+        c.used.store (true);
+        countClips();
+        return {};
+    }
+
+    juce::String resizeClip (int slot, int bars)
+    {
+        auto& c = clip (slot);
+        if (! c.used.load())
+            return "no clip in slot " + juce::String (slot);
+        if (const auto error = checkPlace (slot, c.startBar.load(), bars); error.isNotEmpty())
+            return error;
+        c.lengthBars.store (bars);
+        return {};
+    }
+
+    /** Puts a copy right after the clip. Returns an error message, or an empty string; `newSlot` is the copy's slot. */
+    juce::String duplicateClip (int slot, int& newSlot)
+    {
+        const auto& source = clip (slot);
+        if (! source.used.load())
+            return "no clip in slot " + juce::String (slot);
+
+        const int start = source.startBar.load() + source.lengthBars.load();
+        const int bars = source.lengthBars.load();
+        for (int i = 0; i < maxClips; ++i)
+        {
+            if (clip (i).used.load())
+                continue;
+            if (const auto error = checkPlace (i, start, bars); error.isNotEmpty())
+                return error;
+            clip (i).pattern.copyFrom (source.pattern);
+            clip (i).startBar.store (start);
+            clip (i).lengthBars.store (bars);
+            clip (i).used.store (true);
+            countClips();
+            newSlot = i;
+            return {};
+        }
+        return "no free clip slot";
+    }
+
     /** True once a file has been loaded into this track. Safe to call from any thread. */
     bool hasSample() const { return loaded_.load(); }
 
@@ -162,11 +277,37 @@ private:
         midi.addMessageToQueue (message);
     }
 
+    // A clip may not leave the timeline or overlap another one (`slot` itself is ignored: it may be the one moving).
+    juce::String checkPlace (int slot, int start, int bars) const
+    {
+        if (start < 0 || bars < 1 || start + bars > maxBars)
+            return "a clip must lie within bars 1 to " + juce::String (maxBars);
+        for (int i = 0; i < maxClips; ++i)
+        {
+            if (i == slot || ! clip (i).used.load())
+                continue;
+            const int otherStart = clip (i).startBar.load();
+            if (start < otherStart + clip (i).lengthBars.load() && otherStart < start + bars)
+                return "that place is taken by the clip in slot " + juce::String (i);
+        }
+        return {};
+    }
+
+    void countClips()
+    {
+        int count = 0;
+        for (const auto& c : clips)
+            count += c.used.load() ? 1 : 0;
+        clipCount.store (count);
+    }
+
     static constexpr int numVoices = 16;
     static constexpr int rootNote = 60;
     static constexpr double maxSampleSeconds = 60.0;
 
     Pattern steps;
+    std::array<Clip, maxClips> clips;
+    std::atomic<int> clipCount { 0 };
     SampleParams params; // declared before the synth: the voices keep a reference to it
     juce::AudioFormatManager formats;
     juce::Synthesiser synth;

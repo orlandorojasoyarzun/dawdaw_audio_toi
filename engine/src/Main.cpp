@@ -123,6 +123,24 @@ void printPattern (int track, const Pattern& pattern)
     emit (out.str());
 }
 
+// A clip, sent after every change to it, or "gone" when it was deleted:
+//   clip <track> <slot> <start bar, from 0> <length in bars> <pattern length> <one entry per step, like "pattern">
+//   clip <track> <slot> gone
+void printClip (int track, int slot, const Clip& clip)
+{
+    std::ostringstream out;
+    out << "clip " << track << ' ' << slot << ' ' << clip.startBar.load() << ' ' << clip.lengthBars.load() << ' ' << clip.pattern.length();
+    for (int i = 0; i < clip.pattern.length(); ++i)
+    {
+        const auto step = clip.pattern.step (i);
+        if (step.active)
+            out << ' ' << step.note << '/' << step.velocity;
+        else
+            out << " -";
+    }
+    emit (out.str());
+}
+
 // A channel strip, sent after every change to it, and the master after every change to it:
 //   channel <track> <volume in dB> <muted 0|1> <solo 0|1>
 //   master <volume in dB>
@@ -245,6 +263,12 @@ private:
 //   track <n> solo <on|off>                                 while any track is in solo, only those are heard
 //   track <n> mute <on|off>                                 a muted track keeps running, silently
 //   master volume <dB>                                      the master fader, same range
+//   track <n> clip <slot 0-31> new <start bar from 0> <length in bars>    place an empty clip on the timeline (64 bars at most)
+//   track <n> clip <slot> move <start bar>      track <n> clip <slot> size <bars>
+//   track <n> clip <slot> duplicate             a copy right after it, in a free slot
+//   track <n> clip <slot> delete
+//   track <n> clip <slot> step|clear|length|random ...    like the same commands for the track's own pattern
+//        a track with clips plays only its clips; the song is as long as the last clip of any track, then starts over
 //   track <n> unload                                        empty the track (answers "unloaded <n>")
 //   track <n> set <start|end|loopStart|loopEnd|tune|gain|loop|beats> <number>
 //        positions are 0..1 of the file, tune is in semitones, gain in dB, loop is 0 or 1,
@@ -314,7 +338,93 @@ int main()
             in >> command;
         }
 
-        const bool needsTrack = command == "load" || command == "unload" || command == "volume" || command == "mute" || command == "solo" || command == "set" || command == "noteOn" || command == "step" || command == "clear" || command == "random" || command == "length";
+        // "track <n> clip <slot> ..." edits a clip. step, clear, length and random then work on the clip's pattern,
+        // exactly as they do on the track's own; the rest (new, move, size, duplicate, delete) are handled here.
+        Pattern* pattern = track != nullptr ? &track->pattern() : nullptr;
+        int clipSlot = -1;
+        if (command == "clip" && track != nullptr)
+        {
+            std::string what;
+            if (! (in >> clipSlot >> what) || clipSlot < 0 || clipSlot >= Track::maxClips)
+            {
+                emit ("error clip expects: <slot 0-" + std::to_string (Track::maxClips - 1) + "> <command>");
+                continue;
+            }
+
+            const auto done = [&] (const juce::String& error, const std::string& okText)
+            {
+                if (error.isNotEmpty())
+                {
+                    emit ("error " + error.toStdString());
+                    return;
+                }
+                if (what == "delete")
+                    emit ("clip " + std::to_string (trackIndex) + ' ' + std::to_string (clipSlot) + " gone");
+                else
+                    printClip (trackIndex, clipSlot, track->clip (clipSlot));
+                emit ("ok " + okText);
+            };
+
+            int first = 0;
+            int second = 0;
+            if (what == "new")
+            {
+                if (! (in >> first >> second))
+                    emit ("error clip new expects: <start bar> <length in bars>");
+                else
+                    done (track->createClip (clipSlot, first, second), "clip new");
+                continue;
+            }
+            if (what == "move" || what == "size")
+            {
+                if (! (in >> first))
+                    emit ("error clip " + what + " expects a number");
+                else
+                    done (what == "move" ? track->moveClip (clipSlot, first) : track->resizeClip (clipSlot, first), "clip " + what);
+                continue;
+            }
+            if (what == "delete")
+            {
+                done (track->deleteClip (clipSlot), "clip delete");
+                continue;
+            }
+            if (what == "duplicate")
+            {
+                int copy = -1;
+                const auto error = track->duplicateClip (clipSlot, copy);
+                if (error.isNotEmpty())
+                    emit ("error " + error.toStdString());
+                else
+                {
+                    printClip (trackIndex, copy, track->clip (copy));
+                    emit ("ok clip duplicate " + std::to_string (copy));
+                }
+                continue;
+            }
+            if (what != "step" && what != "clear" && what != "length" && what != "random")
+            {
+                emit ("error unknown clip command: " + what);
+                continue;
+            }
+            if (! track->clip (clipSlot).used.load())
+            {
+                emit ("error no clip in slot " + std::to_string (clipSlot));
+                continue;
+            }
+
+            pattern = &track->clip (clipSlot).pattern;
+            command = what;
+        }
+        // Tells the UI about the pattern that was just edited: the clip, or the track's own pattern.
+        const auto report = [&]
+        {
+            if (clipSlot >= 0)
+                printClip (trackIndex, clipSlot, track->clip (clipSlot));
+            else
+                printPattern (trackIndex, *pattern);
+        };
+
+        const bool needsTrack = command == "load" || command == "clip" || command == "unload" || command == "volume" || command == "mute" || command == "solo" || command == "set" || command == "noteOn" || command == "step" || command == "clear" || command == "random" || command == "length";
         if (needsTrack && track == nullptr)
         {
             emit ("error " + command + " needs a track: track <0-" + std::to_string (Mixer::numTracks - 1) + "> " + command);
@@ -444,8 +554,8 @@ int main()
             }
             else if (what == "off")
             {
-                track->pattern().clearStep (index);
-                printPattern (trackIndex, track->pattern());
+                pattern->clearStep (index);
+                report();
                 emit ("ok step " + std::to_string (index) + " off");
             }
             else
@@ -459,8 +569,8 @@ int main()
                 }
                 else
                 {
-                    track->pattern().set (index, note, juce::jlimit (1, 127, velocity));
-                    printPattern (trackIndex, track->pattern());
+                    pattern->set (index, note, juce::jlimit (1, 127, velocity));
+                    report();
                     emit ("ok step " + std::to_string (index) + " " + std::to_string (note));
                 }
             }
@@ -488,7 +598,7 @@ int main()
                 }
 
                 const auto seed = seedValue >= 0 ? static_cast<unsigned int> (seedValue) : std::random_device{}();
-                if (const auto error = PatternGenerator::generate (track->pattern(), juce::jlimit (0, 100, density), scale,
+                if (const auto error = PatternGenerator::generate (*pattern, juce::jlimit (0, 100, density), scale,
                                                                    low, high, juce::jlimit (0, 11, root), seed);
                     error.isNotEmpty())
                 {
@@ -496,7 +606,7 @@ int main()
                 }
                 else
                 {
-                    printPattern (trackIndex, track->pattern());
+                    report();
                     emit ("ok random " + std::to_string (seed));
                 }
             }
@@ -510,15 +620,15 @@ int main()
             }
             else
             {
-                const int applied = track->pattern().setLength (steps); // clamped to 1..16
-                printPattern (trackIndex, track->pattern());
+                const int applied = pattern->setLength (steps); // clamped to 1..16
+                report();
                 emit ("ok length " + std::to_string (applied));
             }
         }
         else if (command == "clear")
         {
-            track->pattern().clear();
-            printPattern (trackIndex, track->pattern());
+            pattern->clear();
+            report();
             emit ("ok clear");
         }
         else if (command == "noteOn")

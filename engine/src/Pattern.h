@@ -60,6 +60,14 @@ public:
         return count;
     }
 
+    /** Becomes a copy of `other`: the same steps and the same length. */
+    void copyFrom (const Pattern& other)
+    {
+        for (int i = 0; i < numSteps; ++i)
+            steps[static_cast<size_t> (i)].store (other.steps[static_cast<size_t> (i)].load());
+        playedSteps.store (other.playedSteps.load());
+    }
+
     /** True if any step that is played is on. */
     bool any() const
     {
