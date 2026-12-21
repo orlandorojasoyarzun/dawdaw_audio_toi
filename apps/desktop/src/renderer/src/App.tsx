@@ -55,6 +55,15 @@ export function App() {
     let strip = 0;
     let helpOpen = false;
     let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+    const notify = (text: string) => {
+      setStatusNotice(text);
+      clearTimeout(noticeTimer);
+      noticeTimer = setTimeout(() => {
+        setStatusNotice(null);
+        redraw();
+      }, 3000);
+      redraw();
+    };
     const clipsOf = (t: number) => clips[t]!.filter((clip): clip is Clip => clip !== null);
     const clipAt = (t: number, b: number) => clipsOf(t).find((clip) => b >= clip.start && b < clip.start + clip.bars) ?? null;
     // The clip under the timeline cursor on the selected track. Its pattern is the one the steps panel edits;
@@ -77,6 +86,12 @@ export function App() {
     // The engine refuses a clip that leaves the timeline or overlaps another; asking first keeps the cursor honest.
     const fits = (t: number, slot: number, start: number, bars: number) =>
       start >= 0 && bars >= 1 && start + bars <= MAX_BARS && !clipsOf(t).some((other) => other.slot !== slot && start < other.start + other.bars && other.start < start + bars);
+    // Like fits, but it tells the user why not (the status bar shows 38 characters).
+    const place = (t: number, slot: number, start: number, bars: number) => {
+      if (fits(t, slot, start, bars)) return true;
+      notify(start < 0 || bars < 1 || start + bars > MAX_BARS ? `CLIP MUST STAY IN BARS 1-${MAX_BARS}` : "A CLIP IS ALREADY THERE");
+      return false;
+    };
     // The selected track's state, as the Sample screen draws it.
     const current = () => ({
       sample: samples[track]!,
@@ -134,15 +149,7 @@ export function App() {
       latchedOf[index] = false;
       redraw();
     });
-    const stopNotice = engine.onNotice((text) => {
-      setStatusNotice(text);
-      clearTimeout(noticeTimer);
-      noticeTimer = setTimeout(() => {
-        setStatusNotice(null);
-        redraw();
-      }, 3000);
-      redraw();
-    });
+    const stopNotice = engine.onNotice(notify);
     const stopParams = engine.onParams((index, latest) => {
       paramsOf[index] = latest;
       redraw();
@@ -251,7 +258,8 @@ export function App() {
     const enterClip = () => {
       if (!editing()) {
         const slot = clips[track]!.findIndex((clip) => clip === null);
-        if (slot < 0 || !fits(track, slot, bar, 1)) return;
+        if (slot < 0) return notify("NO FREE CLIP SLOT (MAX 32)");
+        if (!place(track, slot, bar, 1)) return;
         engine.send(`track ${track} clip ${slot} new ${bar} 1`);
       }
       focus = "steps";
@@ -260,7 +268,7 @@ export function App() {
     };
     const moveClip = (delta: number) => {
       const clip = editing();
-      if (!clip || !fits(track, clip.slot, clip.start + delta, clip.bars)) return;
+      if (!clip || !place(track, clip.slot, clip.start + delta, clip.bars)) return;
       engine.send(`track ${track} clip ${clip.slot} move ${clip.start + delta}`);
       bar += delta; // the cursor goes along with the clip
       showBar();
@@ -268,11 +276,13 @@ export function App() {
     };
     const resizeClip = (delta: number) => {
       const clip = editing();
-      if (clip && fits(track, clip.slot, clip.start, clip.bars + delta)) engine.send(`track ${track} clip ${clip.slot} size ${clip.bars + delta}`);
+      if (clip && place(track, clip.slot, clip.start, clip.bars + delta)) engine.send(`track ${track} clip ${clip.slot} size ${clip.bars + delta}`);
     };
     const duplicateClip = () => {
       const clip = editing();
-      if (view !== "arrangement" || !clip || !fits(track, -1, clip.start + clip.bars, clip.bars) || !clips[track]!.includes(null)) return;
+      if (view !== "arrangement" || !clip) return;
+      if (!clips[track]!.includes(null)) return notify("NO FREE CLIP SLOT (MAX 32)");
+      if (!place(track, -1, clip.start + clip.bars, clip.bars)) return;
       engine.send(`track ${track} clip ${clip.slot} duplicate`);
       bar = clip.start + clip.bars; // the cursor goes to the copy
       showBar();
