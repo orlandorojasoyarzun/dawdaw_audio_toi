@@ -107,7 +107,7 @@ std::string transportLine (const TransportState& state)
 
 // A track's pattern, sent after every change to it:
 //   pattern <track> <length> <one entry per step, length of them>
-//   each entry is "-" (off) or "<note>/<velocity>", e.g. 60/100
+//   each entry is "-" (off) or "<note>/<velocity>", e.g. 60/100; a tied step ends in "/t", e.g. 60/100/t
 void printPattern (int track, const Pattern& pattern)
 {
     std::ostringstream out;
@@ -116,7 +116,7 @@ void printPattern (int track, const Pattern& pattern)
     {
         const auto step = pattern.step (i);
         if (step.active)
-            out << ' ' << step.note << '/' << step.velocity;
+            out << ' ' << step.note << '/' << step.velocity << (step.tie ? "/t" : "");
         else
             out << " -";
     }
@@ -134,7 +134,7 @@ void printClip (int track, int slot, const Clip& clip)
     {
         const auto step = clip.pattern.step (i);
         if (step.active)
-            out << ' ' << step.note << '/' << step.velocity;
+            out << ' ' << step.note << '/' << step.velocity << (step.tie ? "/t" : "");
         else
             out << " -";
     }
@@ -273,7 +273,8 @@ private:
 //   track <n> set <start|end|loopStart|loopEnd|tune|gain|loop|beats> <number>
 //        positions are 0..1 of the file, tune is in semitones, gain in dB, loop is 0 or 1,
 //        beats is how many beats start..end lasts (0 = off: the sample keeps its own speed)
-//   track <n> step <0-15> <note 0-127> [velocity 1-127]     turn a step of the pattern on (or change it)
+//   track <n> step <0-15> <note 0-127> [velocity 1-127] [tie]   turn a step of the pattern on (or change it);
+//        a tied step plays the whole sample instead of being cut after its step, until a later step starts a note
 //   track <n> step <0-15> off                               turn it off
 //   track <n> clear                                         turn the whole pattern off
 //   track <n> length <1-16>                                 how many steps the pattern plays before starting over
@@ -563,13 +564,23 @@ int main()
                 std::istringstream rest (what);
                 int note = -1;
                 int velocity = 100;
-                if (! (rest >> note) || note < 0 || note > 127 || ! readOptionalInt (in, velocity))
+                bool tie = false;
+                bool valid = static_cast<bool> (rest >> note) && note >= 0 && note <= 127;
+                for (std::string word; valid && (in >> word);) // the rest: a velocity and/or the word "tie"
                 {
-                    emit ("error step expects off or a note 0-127 and an optional velocity");
+                    std::istringstream number (word);
+                    if (word == "tie")
+                        tie = true;
+                    else
+                        valid = static_cast<bool> (number >> velocity);
+                }
+                if (! valid)
+                {
+                    emit ("error step expects off or a note 0-127, an optional velocity and an optional tie");
                 }
                 else
                 {
-                    pattern->set (index, note, juce::jlimit (1, 127, velocity));
+                    pattern->set (index, note, juce::jlimit (1, 127, velocity), tie);
                     report();
                     emit ("ok step " + std::to_string (index) + " " + std::to_string (note));
                 }

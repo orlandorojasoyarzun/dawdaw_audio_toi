@@ -158,6 +158,7 @@ public:
             running = false;
             playingFlag.store (false);
             held.fill (-1);
+            heldTie.fill (false);
         }
 
         // A play request starts at sample 0 of this block: every track gets its first note at the same offset.
@@ -236,7 +237,7 @@ private:
         for (int t = 0; t < numTracks; ++t)
         {
             const auto i = static_cast<size_t> (t);
-            if (held[i] >= 0 && releaseBeat[i] < blockEnd)
+            if (held[i] >= 0 && ! heldTie[i] && releaseBeat[i] < blockEnd)
             {
                 tracks[i]->releaseAt (held[i], offsetOf (releaseBeat[i], beatsPerSample, numSamples));
                 held[i] = -1;
@@ -252,12 +253,6 @@ private:
             for (int t = 0; t < numTracks; ++t)
             {
                 const auto i = static_cast<size_t> (t);
-                if (held[i] >= 0) // never leave a note hanging into the next step
-                {
-                    tracks[i]->releaseAt (held[i], offset);
-                    held[i] = -1;
-                }
-
                 // A track with clips plays the clip that covers this bar; without clips it loops its own pattern,
                 // each track wrapping at its own length, so a shorter pattern starts over sooner.
                 const Pattern* playing = &tracks[i]->pattern();
@@ -272,11 +267,22 @@ private:
                 }
 
                 const int index = playing != nullptr ? static_cast<int> (position % playing->length()) : 0;
-                if (const auto step = playing != nullptr ? playing->step (index) : PatternStep {};
-                    step.active && tracks[i]->hasSample())
+                const auto step = playing != nullptr ? playing->step (index) : PatternStep {};
+
+                // Never leave a note hanging into the next step, except a tied one: it plays on through
+                // empty steps and is cut only when a later step starts a note of its own.
+                if (held[i] >= 0 && (! heldTie[i] || step.active))
+                {
+                    tracks[i]->releaseAt (held[i], offset);
+                    held[i] = -1;
+                    heldTie[i] = false;
+                }
+
+                if (step.active && tracks[i]->hasSample())
                 {
                     tracks[i]->triggerAt (step.note, step.velocity, offset);
                     held[i] = step.note;
+                    heldTie[i] = step.tie;
                     releaseBeat[i] = beat + gate * stepBeats;
                 }
             }
@@ -366,6 +372,7 @@ private:
     double beatPosition = 0.0;  // beats since play, fractional, at the start of the block being rendered
     long long nextStep = 0;     // the next sixteenth to schedule, counted from play
     std::array<int, numTracks> held;            // the note each track's pattern is holding, or -1
+    std::array<bool, numTracks> heldTie {};     // that note is a tie: it is not released after its step
     std::array<double, numTracks> releaseBeat {}; // when to let it go
     int clickAt = -1;           // sample of the current block where a click starts, or -1
     bool clickAccent = false;

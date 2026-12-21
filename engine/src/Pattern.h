@@ -12,6 +12,7 @@ struct PatternStep
     bool active = false;
     int note = 60;
     int velocity = 100;
+    bool tie = false; // plays the whole sample: not cut after its step, only when a later step starts a note
 };
 
 /** What a track plays on its own, once the transport runs: up to 16 steps, each a sixteenth note, so at most one bar
@@ -28,15 +29,16 @@ public:
         const auto packed = steps[static_cast<size_t> (index)].load();
         PatternStep result;
         result.active = (packed & activeBit) != 0;
+        result.tie = (packed & tieBit) != 0;
         result.note = static_cast<int> ((packed >> 8) & 0x7f);
         result.velocity = static_cast<int> (packed & 0x7f);
         return result;
     }
 
     /** `index` 0..15, `note` 0..127, `velocity` 1..127. */
-    void set (int index, int note, int velocity)
+    void set (int index, int note, int velocity, bool tie = false)
     {
-        steps[static_cast<size_t> (index)].store (activeBit | (static_cast<std::uint32_t> (note) << 8)
+        steps[static_cast<size_t> (index)].store (activeBit | (tie ? tieBit : 0u) | (static_cast<std::uint32_t> (note) << 8)
                                                   | static_cast<std::uint32_t> (velocity));
     }
 
@@ -79,6 +81,7 @@ public:
 
 private:
     static constexpr std::uint32_t activeBit = 0x80000000u;
+    static constexpr std::uint32_t tieBit = 0x40000000u;
 
     std::array<std::atomic<std::uint32_t>, numSteps> steps {};
     std::atomic<int> playedSteps { numSteps };
