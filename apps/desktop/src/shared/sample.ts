@@ -62,3 +62,18 @@ export interface PatternStep {
 /** What a track plays by itself: up to PATTERN_STEPS sixteenth notes (as many as its length), null for a step that is off. */
 export const PATTERN_STEPS = 16;
 export type Pattern = (PatternStep | null)[];
+
+/** A track can hold this many clips, in a timeline this many bars long. */
+export const MAX_CLIPS = 32;
+export const MAX_BARS = 64;
+
+/** A pattern placed on a track's timeline. A track with clips plays only its clips. */
+export interface Clip {
+  /** Which of the track's MAX_CLIPS places it occupies; commands name a clip by it. */
+  slot: number;
+  /** The first bar, counting from 0. */
+  start: number;
+  /** How many bars it lasts; the pattern repeats inside. */
+  bars: number;
+  pattern: Pattern;
+}

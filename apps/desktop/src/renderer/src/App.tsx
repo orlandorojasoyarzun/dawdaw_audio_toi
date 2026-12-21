@@ -1,12 +1,12 @@
 import { useEffect, useRef } from "react";
 
-import { MAX_BPM, MAX_VOLUME_DB, MIN_BPM, MIN_VOLUME_DB, PATTERN_STEPS, TRACK_COUNT, type Channel, type LoadedSample, type Pattern, type SamplerParams, type Transport } from "../../shared/sample.ts";
+import { MAX_BARS, MAX_BPM, MAX_CLIPS, MAX_VOLUME_DB, MIN_BPM, MIN_VOLUME_DB, PATTERN_STEPS, TRACK_COUNT, type Channel, type Clip, type LoadedSample, type Pattern, type SamplerParams, type Transport } from "../../shared/sample.ts";
 import { DEFAULT_GENERATOR, GENERATOR_FIELDS, nudge, nudgeSteps, randomCommand, type GeneratorSettings } from "./generator.ts";
 import { installKeyboard } from "./keyboard.ts";
 import { installMouse } from "./mouse.ts";
 import { DEFAULT_PARAMS, PARAM_TABS, stepCommand } from "./parameters.ts";
 import { Framebuffer } from "./screen/gfx.ts";
-import { drawArrangement, stepAt } from "./screen/arrangement.ts";
+import { VISIBLE_BARS, drawArrangement, stepAt } from "./screen/arrangement.ts";
 import { drawHelp } from "./screen/help.ts";
 import { MASTER, STRIPS, drawMixer } from "./screen/mixer.ts";
 import { drawSampleEditor } from "./screen/sampleEditor.ts";
@@ -34,6 +34,13 @@ export function App() {
     let transport: Transport = { playing: false, bpm: 120, bar: 1, beat: 1, metronome: false, step: 0 };
     // The patterns as the engine last reported them, one per track, and where the editing keys act.
     const patterns: Pattern[] = Array.from({ length: TRACK_COUNT }, () => Array.from({ length: PATTERN_STEPS }, () => null));
+    // The clips of each track, by slot. A track with clips plays only those.
+    const clips: (Clip | null)[][] = Array.from({ length: TRACK_COUNT }, () => Array.from({ length: MAX_CLIPS }, () => null));
+    // Which part of the Arrangement the keys act on, the bar the timeline cursor is on and the first bar shown.
+    // Steps can only be edited inside a clip, so it starts on the timeline and falls back there when no clip is under the cursor.
+    let focus: "timeline" | "steps" = "timeline";
+    let bar = 0;
+    let scroll = 0;
     let cursor = 0; // the selected step, 0..15
     let lastNote = 60; // the note a step gets when it is switched on: the last one the user set
     let generator: GeneratorSettings = DEFAULT_GENERATOR;
@@ -48,6 +55,28 @@ export function App() {
     let strip = 0;
     let helpOpen = false;
     let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+    const clipsOf = (t: number) => clips[t]!.filter((clip): clip is Clip => clip !== null);
+    const clipAt = (t: number, b: number) => clipsOf(t).find((clip) => b >= clip.start && b < clip.start + clip.bars) ?? null;
+    // The clip under the timeline cursor on the selected track. Its pattern is the one the steps panel edits;
+    // with no clip there, the panel only shows the track's own looping pattern (an old project's), which cannot be edited.
+    const editing = () => clipAt(track, bar);
+    const shown = () => editing()?.pattern ?? patterns[track]!;
+    const target = () => {
+      const clip = editing();
+      return clip ? `track ${track} clip ${clip.slot}` : `track ${track}`;
+    };
+    const clampCursor = () => {
+      cursor = Math.min(cursor, shown().length - 1); // another pattern, or a shorter one
+      if (!editing()) focus = "timeline"; // the clip is gone, or the cursor left it
+    };
+    const songBars = () => Math.max(0, ...clips.flatMap((list) => list.map((clip) => (clip ? clip.start + clip.bars : 0))));
+    const showBar = () => {
+      if (bar < scroll) scroll = bar;
+      if (bar >= scroll + VISIBLE_BARS) scroll = bar - VISIBLE_BARS + 1;
+    };
+    // The engine refuses a clip that leaves the timeline or overlaps another; asking first keeps the cursor honest.
+    const fits = (t: number, slot: number, start: number, bars: number) =>
+      start >= 0 && bars >= 1 && start + bars <= MAX_BARS && !clipsOf(t).some((other) => other.slot !== slot && start < other.start + other.bars && other.start < start + bars);
     // The selected track's state, as the Sample screen draws it.
     const current = () => ({
       sample: samples[track]!,
@@ -75,7 +104,13 @@ export function App() {
             track,
             names: samples.map((sample) => sample?.name ?? null),
             transport,
-            pattern: patterns[track]!,
+            pattern: shown(),
+            clips: clips.map((_, t) => clipsOf(t)),
+            bar,
+            scroll,
+            focus,
+            editing: editing(),
+            songBars: songBars(),
             cursor,
             generator,
             generatorField,
@@ -120,7 +155,12 @@ export function App() {
 
     const stopPattern = engine.onPattern((index, pattern) => {
       patterns[index] = pattern;
-      if (index === track) cursor = Math.min(cursor, pattern.length - 1); // the pattern may have got shorter
+      if (index === track) clampCursor(); // the pattern may have got shorter
+      redraw();
+    });
+    const stopClip = engine.onClip((index, slot, clip) => {
+      clips[index]![slot] = clip;
+      if (index === track) clampCursor();
       redraw();
     });
     const stopChannel = engine.onChannel((index, channel) => {
@@ -197,17 +237,49 @@ export function App() {
     // The pattern of the selected track. Every change goes to the engine, which answers with the
     // pattern as it now is, and that redraws the screen.
     const sendStep = (index: number, note: number | null, velocity = 100) => {
-      engine.send(note === null ? `track ${track} step ${index} off` : `track ${track} step ${index} ${note} ${velocity}`);
+      engine.send(note === null ? `${target()} step ${index} off` : `${target()} step ${index} ${note} ${velocity}`);
     };
     const toggleStep = (index = cursor) => {
-      if (view !== "arrangement") return;
-      cursor = index;
-      const step = patterns[track]![index];
-      sendStep(index, step ? null : lastNote, step?.velocity);
+      if (view !== "arrangement" || !editing()) return; // no clip, no steps
+      focus = "steps"; // a click on a step also takes the keys there
+      cursor = Math.min(index, shown().length - 1);
+      const step = shown()[cursor];
+      sendStep(cursor, step ? null : lastNote, step?.velocity);
+      redraw();
+    };
+    // Enter on the timeline: edit the clip under the cursor, or make a one-bar clip there and edit that.
+    const enterClip = () => {
+      if (!editing()) {
+        const slot = clips[track]!.findIndex((clip) => clip === null);
+        if (slot < 0 || !fits(track, slot, bar, 1)) return;
+        engine.send(`track ${track} clip ${slot} new ${bar} 1`);
+      }
+      focus = "steps";
+      cursor = 0;
+      redraw();
+    };
+    const moveClip = (delta: number) => {
+      const clip = editing();
+      if (!clip || !fits(track, clip.slot, clip.start + delta, clip.bars)) return;
+      engine.send(`track ${track} clip ${clip.slot} move ${clip.start + delta}`);
+      bar += delta; // the cursor goes along with the clip
+      showBar();
+      redraw();
+    };
+    const resizeClip = (delta: number) => {
+      const clip = editing();
+      if (clip && fits(track, clip.slot, clip.start, clip.bars + delta)) engine.send(`track ${track} clip ${clip.slot} size ${clip.bars + delta}`);
+    };
+    const duplicateClip = () => {
+      const clip = editing();
+      if (view !== "arrangement" || !clip || !fits(track, -1, clip.start + clip.bars, clip.bars) || !clips[track]!.includes(null)) return;
+      engine.send(`track ${track} clip ${clip.slot} duplicate`);
+      bar = clip.start + clip.bars; // the cursor goes to the copy
+      showBar();
       redraw();
     };
     const moveNote = (semitones: number) => {
-      const step = patterns[track]![cursor];
+      const step = shown()[cursor];
       if (!step) return;
       lastNote = Math.min(127, Math.max(0, step.note + semitones));
       sendStep(cursor, lastNote, step.velocity);
@@ -215,22 +287,40 @@ export function App() {
 
     const stopKeyboard = installKeyboard(engine, {
       track: () => track,
-      selectTab(step) {
-        if (view === "mixer") {
+      selectTab(step, coarse) {
+        if (view === "arrangement" && focus === "timeline") {
+          if (coarse) {
+            moveClip(step); // Shift: the clip moves, not just the cursor
+          } else {
+            bar = Math.min(MAX_BARS - 1, Math.max(0, bar + step));
+            showBar();
+            clampCursor();
+            redraw();
+          }
+        } else if (view === "mixer") {
           strip = (strip + step + STRIPS) % STRIPS;
           if (strip !== MASTER) track = strip; // the other screens follow the selection
           redraw();
         } else if (view === "sample") selectTab((tab + step + PARAM_TABS.length) % PARAM_TABS.length);
         else {
-          const length = patterns[track]!.length;
+          const length = shown().length;
           cursor = (cursor + step + length) % length;
           redraw();
         }
       },
-      toggleStep: () => toggleStep(),
-      randomize() {
-        if (view === "arrangement") engine.send(randomCommand(track, generator));
+      toggleStep() {
+        if (view === "arrangement" && focus === "timeline") enterClip();
+        else toggleStep();
       },
+      randomize() {
+        if (view === "arrangement" && focus === "steps" && editing()) engine.send(randomCommand(target(), generator));
+      },
+      escape() {
+        if (view !== "arrangement" || focus === "timeline") return;
+        focus = "timeline";
+        redraw();
+      },
+      duplicateClip,
       nextGeneratorField() {
         if (view !== "arrangement") return;
         generatorField = (generatorField + 1) % GENERATOR_FIELDS.length;
@@ -238,17 +328,28 @@ export function App() {
       },
       changeGenerator(direction, coarse) {
         if (view !== "arrangement") return;
+        if (focus === "timeline") {
+          resizeClip(direction); // , and . make the clip shorter or longer
+          return;
+        }
         const field = GENERATOR_FIELDS[generatorField]!;
         if (field === "steps") {
-          // The pattern length is the selected track's own: the engine applies it and answers with the pattern.
-          engine.send(`track ${track} length ${nudgeSteps(patterns[track]!.length, direction, coarse, PATTERN_STEPS)}`);
+          // The pattern length is that of the pattern on show: the engine applies it and answers with the pattern.
+          engine.send(`${target()} length ${nudgeSteps(shown().length, direction, coarse, PATTERN_STEPS)}`);
           return;
         }
         generator = nudge(generator, field, direction, coarse);
         redraw();
       },
       clearPattern() {
-        if (view === "arrangement") engine.send(`track ${track} clear`);
+        if (view !== "arrangement") return;
+        const clip = editing();
+        if (focus === "timeline") {
+          if (clip) engine.send(`track ${track} clip ${clip.slot} delete`);
+          else engine.send(`track ${track} clear`); // a loop pattern left over from before clips
+        } else {
+          engine.send(`${target()} clear`);
+        }
       },
       adjust(direction, coarse, alt) {
         if (view === "mixer") {
@@ -257,10 +358,10 @@ export function App() {
         }
         if (view === "arrangement") {
           if (coarse) {
-            moveNote(direction * (alt ? 12 : 1)); // Shift: the note of the step; with Alt, a whole octave
+            if (focus === "steps") moveNote(direction * (alt ? 12 : 1)); // Shift: the note of the step; with Alt, a whole octave
           } else {
             track = Math.min(TRACK_COUNT - 1, Math.max(0, track - direction)); // up goes to the track above
-            cursor = Math.min(cursor, patterns[track]!.length - 1); // this track's pattern may be shorter
+            clampCursor(); // this track's pattern may be shorter
             redraw();
           }
           return;
@@ -287,7 +388,7 @@ export function App() {
       enabled: () => view === "sample",
       blocked: () => helpOpen,
       clickOther(x, y) {
-        const index = view === "arrangement" ? stepAt(x, y, patterns[track]!.length) : null;
+        const index = view === "arrangement" ? stepAt(x, y, shown().length) : null;
         if (index !== null) toggleStep(index);
       },
       view: current,
@@ -311,6 +412,7 @@ export function App() {
       stopParams();
       stopPlayhead();
       stopPattern();
+      stopClip();
       stopTransport();
       stopChannel();
       stopMaster();

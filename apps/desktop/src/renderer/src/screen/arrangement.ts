@@ -1,4 +1,4 @@
-import { TRACK_COUNT, type Pattern, type Transport } from "../../../shared/sample.ts";
+import { MAX_BARS, TRACK_COUNT, type Clip, type Pattern, type Transport } from "../../../shared/sample.ts";
 import { SCALES, type GeneratorSettings } from "../generator.ts";
 import type { Framebuffer } from "./gfx.ts";
 import { drawStatusBar } from "./status.ts";
@@ -11,8 +11,19 @@ export interface ArrangementView {
   /** The name of the sample on each track, or null while the track is empty. */
   names: readonly (string | null)[];
   transport: Transport;
-  /** The selected track's pattern. */
+  /** The pattern the steps panel shows: the clip under the cursor, or the track's own looping pattern. */
   pattern: Pattern;
+  /** The clips of each track. */
+  clips: readonly (readonly Clip[])[];
+  /** The bar the timeline cursor is on, and the first bar the timeline shows; both count from 0. */
+  bar: number;
+  scroll: number;
+  /** Which part the keys act on: the timeline of clips, or the steps of the pattern. */
+  focus: "timeline" | "steps";
+  /** The clip under the cursor on the selected track, if any: the one `pattern` belongs to. */
+  editing: Clip | null;
+  /** How many bars the song lasts before it starts over: the end of the last clip; 0 without clips. */
+  songBars: number;
   /** The step the editing keys act on, 0..15. */
   cursor: number;
   generator: GeneratorSettings;
@@ -36,7 +47,8 @@ const PANEL_ROW = FIRST_TRACK_ROW + TRACK_COUNT * TRACK_ROWS; // the sequencer p
 
 const NAME_COLS = 10; // track names on the left
 const TIMELINE_X = NAME_COLS * CELL_W;
-const BARS = 14; // 5 text cells (40 px) each, so the bar numbers sit right on the grid lines
+/** How many bars fit on the screen at once; 5 text cells (40 px) each, so the bar numbers sit right on the grid lines. */
+export const VISIBLE_BARS = 14;
 const BAR_W = 5 * CELL_W;
 
 // The step grid inside the sequencer panel: 16 boxes of 4 text cells each.
@@ -88,7 +100,14 @@ function drawGenerator(fb: Framebuffer, view: ArrangementView): void {
 /** The 16 steps of the selected track: a filled box with its note where a step is on, an empty one where it is off. */
 function drawSequencer(fb: Framebuffer, view: ArrangementView): void {
   fb.rect(0, PANEL_ROW * CELL_H, SCREEN_W, 1, INK);
-  fb.text(0, PANEL_ROW, ` SEQUENCER  TRACK ${view.track + 1} `, PAPER, INK);
+  const where = view.editing
+    ? view.editing.bars === 1
+      ? `CLIP BAR ${view.editing.start + 1}`
+      : `CLIP BARS ${view.editing.start + 1}-${view.editing.start + view.editing.bars}`
+    : view.clips[view.track]!.length > 0
+      ? "LOOP (OFF)" // the track has clips, so its own pattern does not play
+      : "LOOP";
+  fb.text(0, PANEL_ROW, ` SEQUENCER  TRACK ${view.track + 1}  ${where} `, PAPER, INK);
 
   const here = view.pattern[view.cursor];
   const info = here ? `STEP ${view.cursor + 1}/${view.pattern.length}  ${noteName(here.note)} (${here.note})  VEL ${here.velocity}` : `STEP ${view.cursor + 1}/${view.pattern.length}  OFF`;
@@ -116,22 +135,54 @@ function drawSequencer(fb: Framebuffer, view: ArrangementView): void {
   }
 
   drawGenerator(fb, view);
-  fb.text(1, PANEL_ROW + 8, "L/R:STEP ENTER:ON/OFF SHIFT+UP/DN:NOTE +ALT:OCTAVE BKSP:CLEAR", SHADOW);
-  fb.text(1, PANEL_ROW + 9, "N:SETTING ,/.:CHANGE (SHIFT = BIG STEP) R:RANDOM", SHADOW);
+  if (view.focus === "steps") {
+    fb.text(1, PANEL_ROW + 8, "L/R:STEP ENTER:ON/OFF SHIFT+UP/DN:NOTE +ALT:OCTAVE BKSP:CLEAR", SHADOW);
+    fb.text(1, PANEL_ROW + 9, "N:SETTING ,/.:CHANGE (SHIFT = BIG STEP) R:RANDOM ESC:TIMELINE", SHADOW);
+  } else {
+    fb.text(1, PANEL_ROW + 8, "TIMELINE  L/R:BAR UP/DN:TRACK ENTER:NEW CLIP / EDIT STEPS ,/.:SIZE", SHADOW);
+    fb.text(1, PANEL_ROW + 9, "SHIFT+L/R:MOVE CLIP  CMD+D:DUPLICATE  BKSP:DELETE CLIP", SHADOW);
+  }
 }
 
-/** Tracks over a bar ruler, and below them the room kept for the step sequencer. Still empty: no clips yet. */
+/** The clips of every track as blocks on the timeline; a tick for every step that is on. */
+function drawClips(fb: Framebuffer, view: ArrangementView): void {
+  const first = view.scroll;
+  const last = first + VISIBLE_BARS;
+  for (let t = 0; t < TRACK_COUNT; t++) {
+    const y = (FIRST_TRACK_ROW + t * TRACK_ROWS) * CELL_H + 2;
+    const h = TRACK_ROWS * CELL_H - 5;
+    for (const clip of view.clips[t]!) {
+      const from = Math.max(clip.start, first);
+      const to = Math.min(clip.start + clip.bars, last);
+      if (to <= from) continue;
+
+      const x = TIMELINE_X + (from - first) * BAR_W + 1;
+      const w = (to - from) * BAR_W - 2;
+      fb.rect(x, y, w, h, clip === view.editing ? SHADOW : INK);
+
+      for (let bar = from; bar < to; bar++) {
+        const barX = TIMELINE_X + (bar - first) * BAR_W + 2;
+        for (let s = 0; s < 16; s++) {
+          // The pattern repeats inside the clip; one shorter than a bar starts over within it.
+          if (clip.pattern[((bar - clip.start) * 16 + s) % clip.pattern.length]) fb.rect(barX + Math.floor((s * 36) / 16), y + 4, 1, h - 8, PAPER);
+        }
+      }
+    }
+  }
+}
+
+/** Tracks over a bar ruler: the clips on the timeline, and below them the step sequencer. */
 export function drawArrangement(fb: Framebuffer, view: ArrangementView): void {
   fb.clear(PAPER);
 
   fb.text(0, HEADER_ROW, " DAWDAW  ARRANGEMENT ", PAPER, INK);
   fb.rect(21 * CELL_W, HEADER_ROW * CELL_H, SCREEN_W - 21 * CELL_W, CELL_H, INK);
-  const hint = "TAB:SAMPLE UP/DN:TRACK SPC:PLAY ?:HELP ";
+  const hint = "TAB:NEXT UP/DN:TRACK SPC:PLAY ?:HELP ";
   fb.text(COLS - hint.length, HEADER_ROW, hint, PAPER, INK);
 
   // Ruler: a bar number at the start of every bar.
-  for (let bar = 0; bar < BARS; bar++) {
-    fb.text(NAME_COLS + Math.floor((bar * BAR_W) / CELL_W), RULER_ROW, String(bar + 1), INK);
+  for (let bar = 0; bar < VISIBLE_BARS; bar++) {
+    fb.text(NAME_COLS + Math.floor((bar * BAR_W) / CELL_W), RULER_ROW, String(view.scroll + bar + 1), INK);
   }
 
   // Tracks.
@@ -146,9 +197,32 @@ export function drawArrangement(fb: Framebuffer, view: ArrangementView): void {
     fb.dottedH(0, y + TRACK_ROWS * CELL_H - 1, SCREEN_W, GRID);
     if (selected) fb.dither(TIMELINE_X, y, SCREEN_W - TIMELINE_X, TRACK_ROWS * CELL_H - 1, GRID);
   }
-  for (let bar = 0; bar <= BARS; bar++) {
+  for (let bar = 0; bar <= VISIBLE_BARS; bar++) {
     const x = Math.min(SCREEN_W - 1, TIMELINE_X + bar * BAR_W);
-    fb.dottedV(x, gridTop, gridHeight, bar % 4 === 0 ? SHADOW : GRID);
+    fb.dottedV(x, gridTop, gridHeight, (view.scroll + bar) % 4 === 0 ? SHADOW : GRID);
+  }
+
+  drawClips(fb, view);
+
+  // Where the song starts over.
+  if (view.songBars > view.scroll && view.songBars <= view.scroll + VISIBLE_BARS) {
+    fb.dottedV(TIMELINE_X + (view.songBars - view.scroll) * BAR_W, gridTop, gridHeight, INK);
+  }
+
+  // The cursor: a bracket above and below the selected bar of the selected track.
+  if (view.bar >= view.scroll && view.bar < view.scroll + VISIBLE_BARS && view.bar < MAX_BARS) {
+    const x = TIMELINE_X + (view.bar - view.scroll) * BAR_W;
+    const y = (FIRST_TRACK_ROW + view.track * TRACK_ROWS) * CELL_H;
+    const shade = view.focus === "timeline" ? INK : SHADOW;
+    fb.rect(x, y, BAR_W, 2, shade);
+    fb.rect(x, y + TRACK_ROWS * CELL_H - 3, BAR_W, 2, shade);
+  }
+
+  // The playhead on the timeline, inverted so that it shows over a clip too.
+  if (view.transport.playing && view.songBars > 0) {
+    const position = (view.transport.step % (view.songBars * 16)) / 16;
+    const x = TIMELINE_X + Math.floor((position - view.scroll) * BAR_W);
+    if (x >= TIMELINE_X && x < SCREEN_W) fb.invertColumn(x, gridTop, gridHeight);
   }
 
   drawSequencer(fb, view);

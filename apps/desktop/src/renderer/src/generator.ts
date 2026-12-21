@@ -54,9 +54,9 @@ export function nudge(settings: GeneratorSettings, field: GeneratorField, direct
   }
 }
 
-/** The engine command that fills the pattern of `track` with random notes. */
-export function randomCommand(track: number, s: GeneratorSettings): string {
-  return `track ${track} random ${s.density} ${SCALES[s.scale]!.name} ${s.low} ${s.high} ${s.root}`;
+/** The engine command that fills a pattern with random notes. `target` is "track 2", or "track 2 clip 5" for a clip. */
+export function randomCommand(target: string, s: GeneratorSettings): string {
+  return `${target} random ${s.density} ${SCALES[s.scale]!.name} ${s.low} ${s.high} ${s.root}`;
 }
 
 /** The new length of a pattern after nudging STEPS. Shift jumps to the next multiple of 4 (4, 8, 12, 16). */

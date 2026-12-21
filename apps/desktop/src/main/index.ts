@@ -52,6 +52,7 @@ void app.whenReady().then(() => {
     onPlayhead: (track, positions) => toWindows("engine:playhead", track, positions),
     onTransport: (transport) => toWindows("engine:transport", transport),
     onPattern: (track, pattern) => toWindows("engine:pattern", track, pattern),
+    onClip: (track, slot, clip) => toWindows("engine:clip", track, slot, clip),
     onChannel: (track, channel) => toWindows("engine:channel", track, channel),
     onLevels: (levels) => toWindows("engine:levels", levels),
     onMaster: (volumeDb) => toWindows("engine:master", volumeDb),

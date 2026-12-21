@@ -23,8 +23,8 @@ const PIANO_KEYS = new Map<string, number>([
 export interface EditorControls {
   /** The track that keys and files are aimed at, 0-based. */
   track(): number;
-  /** Moves the selection along the parameter bar; wraps around at both ends. */
-  selectTab(step: 1 | -1): void;
+  /** Moves the selection along the parameter bar; wraps around at both ends. `coarse` is the Shift key. */
+  selectTab(step: 1 | -1, coarse: boolean): void;
   /** Nudges the selected parameter; `coarse` is the Shift key, `alt` the Alt key. */
   adjust(direction: 1 | -1, coarse: boolean, alt: boolean): void;
   /** Enter on the Arrangement screen: switches the selected step on or off. */
@@ -41,6 +41,10 @@ export interface EditorControls {
   toggleMute(): void;
   /** Z: puts the selected track in solo, or takes it out. */
   toggleSolo(): void;
+  /** Esc in the Arrangement: from the steps back to the timeline of clips. */
+  escape(): void;
+  /** Cmd/Ctrl+D in the Arrangement: copies the clip under the cursor right after itself. */
+  duplicateClip(): void;
   /** Switches to the next screen: Sample, Arrangement, Mixer. */
   toggleView(): void;
   /** Space: starts or stops the whole transport. With `onlyTrack` (Shift+Space), just the selected track. */
@@ -71,6 +75,11 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
     if (event.metaKey || event.ctrlKey) {
       // Cmd on a Mac, Ctrl elsewhere: the project commands. Anything else is left to the system.
       if (event.altKey || event.repeat || editor.helpOpen()) return;
+      if (event.code === "KeyD") {
+        event.preventDefault();
+        editor.duplicateClip();
+        return;
+      }
       const action = event.code === "KeyS" ? (event.shiftKey ? "saveAs" : "save") : event.code === "KeyO" && !event.shiftKey ? "open" : null;
       if (action === null) return;
       event.preventDefault();
@@ -85,6 +94,11 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
       return;
     }
     if (editor.helpOpen()) return; // the list covers the screen: nothing else may change what is behind it
+    if (event.code === "Escape") {
+      event.preventDefault();
+      if (!event.repeat) editor.escape();
+      return;
+    }
 
     switch (event.code) {
       // Up and down turn the knob. They repeat while held on purpose.
@@ -97,7 +111,7 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
       case "ArrowLeft":
       case "ArrowRight":
         event.preventDefault();
-        if (!event.repeat) editor.selectTab(event.code === "ArrowLeft" ? -1 : 1);
+        if (!event.repeat) editor.selectTab(event.code === "ArrowLeft" ? -1 : 1, event.shiftKey);
         return;
       // Tab flips between the Sample and the Arrangement screens.
       case "Tab":

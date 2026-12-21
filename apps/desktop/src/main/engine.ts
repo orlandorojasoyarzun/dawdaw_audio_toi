@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { createInterface } from "node:readline";
 
-import { PATTERN_STEPS, TRACK_COUNT, type Channel, type LoadedSample, type Pattern, type SamplerParams, type Transport } from "../shared/sample";
+import { MAX_CLIPS, PATTERN_STEPS, TRACK_COUNT, type Channel, type Clip, type LoadedSample, type Pattern, type SamplerParams, type Transport } from "../shared/sample";
 import { DEFAULT_PARAMS, emptyPattern, type Project } from "./project";
 
 // The only commands the renderer is allowed to forward to the engine.
@@ -12,7 +12,7 @@ import { DEFAULT_PARAMS, emptyPattern, type Project } from "./project";
 // "tempo" takes 20 to 300 with at most one decimal; the engine clamps it anyway.
 // Everything about one track starts with "track <0-7>"; a bare "noteOff" releases every track.
 const ALLOWED_COMMAND =
-  /^(track [0-7] (noteOn \d{1,3}( \d{1,3})?|noteOff( \d{1,3})?|set (start|end|loopStart|loopEnd|tune|gain|beats) -?\d{1,3}(\.\d{1,4})?|set loop [01]|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?)|clear|length ([1-9]|1[0-6])|volume -?\d{1,2}(\.\d)?|mute (on|off)|solo (on|off)|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|noteOff|buffer \d{2,4}|tempo \d{2,3}(\.\d)?|transport (play|stop)|metronome (on|off)|master volume -?\d{1,2}(\.\d)?)$/;
+  /^(track [0-7] (noteOn \d{1,3}( \d{1,3})?|noteOff( \d{1,3})?|set (start|end|loopStart|loopEnd|tune|gain|beats) -?\d{1,3}(\.\d{1,4})?|set loop [01]|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?)|clear|length ([1-9]|1[0-6])|clip (\d|[12]\d|3[01]) (new \d{1,2} \d{1,2}|move \d{1,2}|size \d{1,2}|duplicate|delete|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?)|clear|length ([1-9]|1[0-6])|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|volume -?\d{1,2}(\.\d)?|mute (on|off)|solo (on|off)|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|noteOff|buffer \d{2,4}|tempo \d{2,3}(\.\d)?|transport (play|stop)|metronome (on|off)|master volume -?\d{1,2}(\.\d)?)$/;
 
 /** What the engine reports on its own, without being asked. */
 export interface EngineHandlers {
@@ -26,6 +26,8 @@ export interface EngineHandlers {
   onTransport(transport: Transport): void;
   /** A track's pattern, after every change to it. */
   onPattern(track: number, pattern: Pattern): void;
+  /** A clip was made or changed (`clip`), or deleted (null). */
+  onClip(track: number, slot: number, clip: Clip | null): void;
   /** A track's fader and mute switch, after every change to them. */
   onChannel(track: number, channel: Channel): void;
   /** How loud each track is playing, then the master, in whole dB (-60 = silence); about 50 times a second while it changes. */
@@ -50,6 +52,7 @@ export class EngineProcess {
   private readonly absentPaths: (string | null)[] = Array.from({ length: TRACK_COUNT }, () => null);
   private readonly paramsOf: SamplerParams[] = Array.from({ length: TRACK_COUNT }, () => DEFAULT_PARAMS);
   private readonly patternsOf: Pattern[] = Array.from({ length: TRACK_COUNT }, () => emptyPattern(PATTERN_STEPS));
+  private readonly clipsOf: (Clip | null)[][] = Array.from({ length: TRACK_COUNT }, () => Array.from({ length: MAX_CLIPS }, () => null));
   private readonly channelOf: Channel[] = Array.from({ length: TRACK_COUNT }, () => ({ volumeDb: 0, muted: false, solo: false }));
   private masterDb = 0;
   private tempo = 120;
@@ -120,6 +123,7 @@ export class EngineProcess {
         volumeDb: this.channelOf[i]!.volumeDb,
         muted: this.channelOf[i]!.muted,
         pattern: this.patternsOf[i]!,
+        clips: this.clipsOf[i]!.filter((clip): clip is Clip => clip !== null),
       })),
     };
   }
@@ -158,6 +162,18 @@ export class EngineProcess {
       this.write(`${prefix} volume ${track.volumeDb}`);
       this.write(`${prefix} mute ${track.muted ? "on" : "off"}`);
       this.write(`${prefix} solo off`); // solo belongs to this session, not to the project
+
+      // The clips: the ones the track has are deleted first, then the project's are made, in slots 0, 1, 2...
+      for (const old of this.clipsOf[index]!) {
+        if (old) this.write(`${prefix} clip ${old.slot} delete`);
+      }
+      for (const [slot, clip] of track.clips.entries()) {
+        this.write(`${prefix} clip ${slot} new ${clip.start} ${clip.bars}`);
+        for (const [step, entry] of clip.pattern.entries()) {
+          if (entry) this.write(`${prefix} clip ${slot} step ${step} ${entry.note} ${entry.velocity}`);
+        }
+        this.write(`${prefix} clip ${slot} length ${clip.pattern.length}`);
+      }
 
       // All 16 steps are written while the pattern is still long enough to hold them.
       this.write(`${prefix} length ${PATTERN_STEPS}`);
@@ -208,13 +224,28 @@ export class EngineProcess {
       return true;
     }
 
+    if (line.startsWith("clip ")) {
+      // "clip <track> <slot> gone", or "clip <track> <slot> <start> <bars> <length> <one entry per step>"
+      const [, track, slot, start, bars, length, ...tokens] = line.split(" ");
+      if (!isTrack(Number(track)) || !Number.isInteger(Number(slot)) || Number(slot) < 0 || Number(slot) >= MAX_CLIPS) return true;
+      if (start === "gone") {
+        this.clipsOf[Number(track)]![Number(slot)] = null;
+        this.handlers.onClip(Number(track), Number(slot), null);
+        return true;
+      }
+      const pattern = parseEntries(tokens);
+      if (Number(length) === pattern.length && pattern.length >= 1 && pattern.length <= PATTERN_STEPS && Number.isInteger(Number(start)) && Number.isInteger(Number(bars))) {
+        const clip: Clip = { slot: Number(slot), start: Number(start), bars: Number(bars), pattern };
+        this.clipsOf[Number(track)]![Number(slot)] = clip;
+        this.handlers.onClip(Number(track), Number(slot), clip);
+      }
+      return true;
+    }
+
     if (line.startsWith("pattern ")) {
       // "pattern <track> <length> <one entry per step>", each "-" or "<note>/<velocity>"
       const [, track, length, ...tokens] = line.split(" ");
-      const pattern: Pattern = tokens.map((token) => {
-        const match = /^(\d+)\/(\d+)$/.exec(token);
-        return match ? { note: Number(match[1]), velocity: Number(match[2]) } : null;
-      });
+      const pattern = parseEntries(tokens);
       if (isTrack(Number(track)) && Number(length) === pattern.length && pattern.length >= 1 && pattern.length <= PATTERN_STEPS) {
         this.patternsOf[Number(track)] = pattern;
         this.handlers.onPattern(Number(track), pattern);
@@ -317,6 +348,14 @@ export class EngineProcess {
     if (!this.ready || !this.child) return;
     this.child.stdin.write(`${line}\n`);
   }
+}
+
+/** The steps of a "pattern" or "clip" line: each "-" (off) or "<note>/<velocity>". */
+function parseEntries(tokens: string[]): Pattern {
+  return tokens.map((token) => {
+    const match = /^(\d+)\/(\d+)$/.exec(token);
+    return match ? { note: Number(match[1]), velocity: Number(match[2]) } : null;
+  });
 }
 
 function isTrack(value: number | undefined): value is number {

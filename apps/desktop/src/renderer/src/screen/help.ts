@@ -33,6 +33,14 @@ function columns(mod: string): readonly (readonly Section[])[] {
           [`${mod}+O`, "OPEN PROJECT"],
         ],
       ],
+      [
+        "MIXER",
+        [
+          ["LEFT/RIGHT", "SELECT CHANNEL"],
+          ["UP/DOWN", "VOLUME (1 DB)"],
+          ["SHIFT/ALT", "6 DB / 0.1 DB"],
+        ],
+      ],
     ],
     [
       [
@@ -44,21 +52,24 @@ function columns(mod: string): readonly (readonly Section[])[] {
         ],
       ],
       [
-        "MIXER",
+        "ARRANGEMENT: TIMELINE",
         [
-          ["LEFT/RIGHT", "SELECT CHANNEL"],
-          ["UP/DOWN", "VOLUME (1 DB)"],
-          ["SHIFT/ALT", "6 DB / 0.1 DB"],
+          ["LEFT/RIGHT", "SELECT BAR"],
+          ["UP/DOWN", "SELECT TRACK"],
+          ["ENTER", "NEW CLIP / EDIT IT"],
+          [", / .", "CLIP SHORTER/LONGER"],
+          ["SHIFT+L/R", "MOVE THE CLIP"],
+          [`${mod}+D`, "DUPLICATE THE CLIP"],
+          ["BACKSPACE", "DELETE THE CLIP"],
         ],
       ],
       [
-        "ARRANGEMENT",
+        "ARRANGEMENT: STEPS",
         [
-          ["UP/DOWN", "SELECT TRACK"],
+          ["ESC", "BACK TO TIMELINE"],
           ["LEFT/RIGHT", "SELECT STEP"],
           ["ENTER", "STEP ON/OFF"],
-          ["SHIFT+UP/DN", "NOTE OF THE STEP"],
-          ["+ALT", "A WHOLE OCTAVE"],
+          ["SHIFT+UP/DN", "NOTE (+ALT: OCTAVE)"],
           ["BACKSPACE", "CLEAR PATTERN"],
           ["N", "NEXT SETTING"],
           [", / .", "CHANGE SETTING"],
@@ -70,9 +81,9 @@ function columns(mod: string): readonly (readonly Section[])[] {
 }
 
 const LEFT = 5; // text column where the box starts
-const TOP = 2; // text row
+const TOP = 1; // text row
 const WIDTH = 70; // in text columns
-const HEIGHT = 24; // in text rows
+const HEIGHT = 27; // in text rows
 
 /** A box over the whole screen with every shortcut. Any screen can draw it last. */
 export function drawHelp(fb: Framebuffer, mod: string): void {

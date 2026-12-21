@@ -1,6 +1,6 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
-import { MAX_BPM, MAX_VOLUME_DB, MIN_BPM, MIN_VOLUME_DB, PATTERN_STEPS, TRACK_COUNT, type Pattern, type SamplerParams } from "../shared/sample";
+import { MAX_BARS, MAX_BPM, MAX_CLIPS, MAX_VOLUME_DB, MIN_BPM, MIN_VOLUME_DB, PATTERN_STEPS, TRACK_COUNT, type Clip, type Pattern, type SamplerParams } from "../shared/sample";
 
 /** One track of a project, as it is kept in memory and as it is written to the file. */
 export interface ProjectTrack {
@@ -11,6 +11,8 @@ export interface ProjectTrack {
   muted: boolean;
   /** As many steps as the pattern is long. */
   pattern: Pattern;
+  /** The clips, by ascending slot; their own `slot` is not saved: they are numbered again when the project opens. */
+  clips: Clip[];
 }
 
 export interface Project {
@@ -22,7 +24,7 @@ export interface Project {
 }
 
 const FORMAT = "dawdaw-project";
-const VERSION = 1;
+const VERSION = 2; // 2 added the clips; version 1 files have none
 export const PROJECT_EXTENSION = "dawdaw";
 
 export const DEFAULT_PARAMS: SamplerParams = { start: 0, end: 1, loopStart: 0, loopEnd: 1, loop: false, tune: 0, gainDb: 0, beats: 0 };
@@ -48,10 +50,15 @@ export function serialize(project: Project, folder: string): string {
       volume: track.volumeDb,
       muted: track.muted,
       length: track.pattern.length,
-      steps: track.pattern.map((step) => (step ? { note: step.note, velocity: step.velocity } : null)),
+      steps: stepsOf(track.pattern),
+      clips: track.clips.map((clip) => ({ start: clip.start, bars: clip.bars, length: clip.pattern.length, steps: stepsOf(clip.pattern) })),
     })),
   };
   return `${JSON.stringify(file, null, 2)}\n`;
+}
+
+function stepsOf(pattern: Pattern) {
+  return pattern.map((step) => (step ? { note: step.note, velocity: step.velocity } : null));
 }
 
 function portablePath(path: string, folder: string): string {
@@ -75,7 +82,7 @@ export function parse(text: string, folder: string): Project | string {
   const tracks: ProjectTrack[] = [];
   for (let i = 0; i < TRACK_COUNT; i++) {
     const raw = rawTracks[i];
-    tracks.push(isRecord(raw) ? parseTrack(raw, folder) : { sample: null, params: DEFAULT_PARAMS, volumeDb: 0, muted: false, pattern: emptyPattern(PATTERN_STEPS) });
+    tracks.push(isRecord(raw) ? parseTrack(raw, folder) : { sample: null, params: DEFAULT_PARAMS, volumeDb: 0, muted: false, pattern: emptyPattern(PATTERN_STEPS), clips: [] });
   }
 
   return {
@@ -96,13 +103,17 @@ function parseTrack(raw: Record<string, unknown>, folder: string): ProjectTrack 
   const loopStart = number(raw["loopStart"], 0, 1, 0);
   const loopEnd = Math.max(loopStart, number(raw["loopEnd"], 0, 1, 1));
 
-  const length = Math.round(number(raw["length"], 1, PATTERN_STEPS, PATTERN_STEPS));
-  const steps = Array.isArray(raw["steps"]) ? (raw["steps"] as unknown[]) : [];
-  const pattern = emptyPattern(length).map((_, i) => {
-    const step = steps[i];
-    if (!isRecord(step)) return null;
-    return { note: Math.round(number(step["note"], 0, 127, 60)), velocity: Math.round(number(step["velocity"], 1, 127, 100)) };
-  });
+  const pattern = parsePattern(raw["length"], raw["steps"]);
+
+  // Clips that leave the timeline or overlap an earlier one are dropped: the engine would refuse them anyway.
+  const clips: Clip[] = [];
+  for (const item of Array.isArray(raw["clips"]) ? (raw["clips"] as unknown[]) : []) {
+    if (!isRecord(item) || clips.length >= MAX_CLIPS) continue;
+    const start = Math.round(number(item["start"], 0, MAX_BARS - 1, 0));
+    const bars = Math.round(number(item["bars"], 1, MAX_BARS - start, 1));
+    if (clips.some((other) => start < other.start + other.bars && other.start < start + bars)) continue;
+    clips.push({ slot: clips.length, start, bars, pattern: parsePattern(item["length"], item["steps"]) });
+  }
 
   return {
     sample,
@@ -119,7 +130,17 @@ function parseTrack(raw: Record<string, unknown>, folder: string): ProjectTrack 
     volumeDb: number(raw["volume"], MIN_VOLUME_DB, MAX_VOLUME_DB, 0),
     muted: raw["muted"] === true,
     pattern,
+    clips,
   };
+}
+
+function parsePattern(rawLength: unknown, rawSteps: unknown): Pattern {
+  const steps = Array.isArray(rawSteps) ? (rawSteps as unknown[]) : [];
+  return emptyPattern(Math.round(number(rawLength, 1, PATTERN_STEPS, PATTERN_STEPS))).map((_, i) => {
+    const step = steps[i];
+    if (!isRecord(step)) return null;
+    return { note: Math.round(number(step["note"], 0, 127, 60)), velocity: Math.round(number(step["velocity"], 1, 127, 100)) };
+  });
 }
 
 export function emptyPattern(length: number): Pattern {

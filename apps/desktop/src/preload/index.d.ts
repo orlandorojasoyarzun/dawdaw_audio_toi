@@ -1,4 +1,4 @@
-import type { Channel, LoadedSample, Pattern, SamplerParams, Transport } from "../shared/sample";
+import type { Channel, Clip, LoadedSample, Pattern, SamplerParams, Transport } from "../shared/sample";
 
 export interface DawdawApi {
   platform: NodeJS.Platform;
@@ -10,6 +10,8 @@ export interface DawdawApi {
     openSample(track: number): Promise<void>;
     /** Saves the project ("save" asks for a name only the first time), saves it under a new name, or opens one. The dialogs open in the main process. */
     runProject(action: "save" | "saveAs" | "open"): Promise<void>;
+    /** Called when a clip is made or changed, with the clip, or deleted, with null. */
+    onClip(callback: (track: number, slot: number, clip: Clip | null) => void): () => void;
     /** Called with a track's volume and mute switch after every change to them. */
     onChannel(callback: (track: number, channel: Channel) => void): () => void;
     /** Called with how loud each track is playing, then the master (whole dB, -60 = silence), while it changes. */
