@@ -110,7 +110,7 @@ function drawSequencer(fb: Framebuffer, view: ArrangementView): void {
   fb.text(0, PANEL_ROW, ` SEQUENCER  TRACK ${view.track + 1}  ${where} `, PAPER, INK);
 
   const here = view.pattern[view.cursor];
-  const info = here ? `STEP ${view.cursor + 1}/${view.pattern.length}  ${noteName(here.note)} (${here.note})  VEL ${here.velocity}` : `STEP ${view.cursor + 1}/${view.pattern.length}  OFF`;
+  const info = here ? `STEP ${view.cursor + 1}/${view.pattern.length}  ${noteName(here.note)} (${here.note})  VEL ${here.velocity}${here.tie ? "  TIE" : ""}` : `STEP ${view.cursor + 1}/${view.pattern.length}  OFF`;
   fb.text(COLS - info.length - 1, PANEL_ROW, info, INK);
 
   const playing = view.transport.playing ? view.transport.step % view.pattern.length : -1;
@@ -127,6 +127,11 @@ function drawSequencer(fb: Framebuffer, view: ArrangementView): void {
     if (step) {
       fb.rect(x, STEP_BOX_Y, STEP_BOX_W, STEP_BOX_H, INK);
       fb.text(STEP_COL + i * STEP_COLS, PANEL_ROW + 4, noteName(step.note), PAPER);
+      if (step.tie) {
+        // A tie: a line under the note, and a bridge to the next box, as if the box went on.
+        fb.rect(x + 3, STEP_BOX_Y + STEP_BOX_H - 6, STEP_BOX_W - 6, 2, PAPER);
+        if (i + 1 < length) fb.rect(x + STEP_BOX_W, STEP_BOX_Y + STEP_BOX_H / 2 - 2, stepBoxX(i + 1) - x - STEP_BOX_W, 4, INK);
+      }
     } else {
       fb.frame(x, STEP_BOX_Y, STEP_BOX_W, STEP_BOX_H, SHADOW);
     }
@@ -136,7 +141,7 @@ function drawSequencer(fb: Framebuffer, view: ArrangementView): void {
 
   drawGenerator(fb, view);
   if (view.focus === "steps") {
-    fb.text(1, PANEL_ROW + 8, "L/R:STEP ENTER:ON/OFF SHIFT+UP/DN:NOTE +ALT:OCTAVE BKSP:CLEAR", SHADOW);
+    fb.text(1, PANEL_ROW + 8, "L/R:STEP ENTER:ON/OFF L:TIE SHIFT+UP/DN:NOTE +ALT:OCTAVE BKSP:CLEAR", SHADOW);
     fb.text(1, PANEL_ROW + 9, "N:SETTING ,/.:CHANGE (SHIFT = BIG STEP) R:RANDOM ESC:TIMELINE", SHADOW);
   } else {
     fb.text(1, PANEL_ROW + 8, "TIMELINE  L/R:BAR UP/DN:TRACK ENTER:NEW CLIP / EDIT STEPS ,/.:SIZE", SHADOW);

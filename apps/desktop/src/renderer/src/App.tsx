@@ -243,8 +243,8 @@ export function App() {
 
     // The pattern of the selected track. Every change goes to the engine, which answers with the
     // pattern as it now is, and that redraws the screen.
-    const sendStep = (index: number, note: number | null, velocity = 100) => {
-      engine.send(note === null ? `${target()} step ${index} off` : `${target()} step ${index} ${note} ${velocity}`);
+    const sendStep = (index: number, note: number | null, velocity = 100, tie = false) => {
+      engine.send(note === null ? `${target()} step ${index} off` : `${target()} step ${index} ${note} ${velocity}${tie ? " tie" : ""}`);
     };
     const toggleStep = (index = cursor) => {
       if (view !== "arrangement" || !editing()) return; // no clip, no steps
@@ -292,7 +292,13 @@ export function App() {
       const step = shown()[cursor];
       if (!step) return;
       lastNote = Math.min(127, Math.max(0, step.note + semitones));
-      sendStep(cursor, lastNote, step.velocity);
+      sendStep(cursor, lastNote, step.velocity, step.tie);
+    };
+    // L: the step plays the whole sample (a tie) or is a normal note again. On an empty step it makes a tied one.
+    const toggleTie = () => {
+      if (view !== "arrangement" || focus !== "steps" || !editing()) return;
+      const step = shown()[cursor];
+      sendStep(cursor, step ? step.note : lastNote, step?.velocity, !step?.tie);
     };
 
     const stopKeyboard = installKeyboard(engine, {
@@ -322,6 +328,7 @@ export function App() {
         if (view === "arrangement" && focus === "timeline") enterClip();
         else toggleStep();
       },
+      toggleTie,
       randomize() {
         if (view === "arrangement" && focus === "steps" && editing()) engine.send(randomCommand(target(), generator));
       },

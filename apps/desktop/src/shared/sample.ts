@@ -57,6 +57,8 @@ export const MAX_BPM = 300;
 export interface PatternStep {
   note: number;
   velocity: number;
+  /** Plays the whole sample: it is not cut after its step, only when a later step starts a note. */
+  tie?: boolean;
 }
 
 /** What a track plays by itself: up to PATTERN_STEPS sixteenth notes (as many as its length), null for a step that is off. */

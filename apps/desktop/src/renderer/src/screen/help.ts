@@ -70,6 +70,7 @@ function columns(mod: string): readonly (readonly Section[])[] {
           ["ESC", "BACK TO TIMELINE"],
           ["LEFT/RIGHT", "SELECT STEP"],
           ["ENTER", "STEP ON/OFF"],
+          ["L", "TIE: PLAY THE WHOLE SAMPLE"],
           ["SHIFT+UP/DN", "NOTE (+ALT: OCTAVE)"],
           ["BACKSPACE", "CLEAR PATTERN"],
           ["N", "NEXT SETTING"],

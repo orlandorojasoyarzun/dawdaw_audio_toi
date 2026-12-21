@@ -12,7 +12,7 @@ import { DEFAULT_PARAMS, emptyPattern, type Project } from "./project";
 // "tempo" takes 20 to 300 with at most one decimal; the engine clamps it anyway.
 // Everything about one track starts with "track <0-7>"; a bare "noteOff" releases every track.
 const ALLOWED_COMMAND =
-  /^(track [0-7] (noteOn \d{1,3}( \d{1,3})?|noteOff( \d{1,3})?|set (start|end|loopStart|loopEnd|tune|gain|beats) -?\d{1,3}(\.\d{1,4})?|set loop [01]|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?)|clear|length ([1-9]|1[0-6])|clip (\d|[12]\d|3[01]) (new \d{1,2} \d{1,2}|move \d{1,2}|size \d{1,2}|duplicate|delete|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?)|clear|length ([1-9]|1[0-6])|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|volume -?\d{1,2}(\.\d)?|mute (on|off)|solo (on|off)|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|noteOff|buffer \d{2,4}|tempo \d{2,3}(\.\d)?|transport (play|stop)|metronome (on|off)|master volume -?\d{1,2}(\.\d)?)$/;
+  /^(track [0-7] (noteOn \d{1,3}( \d{1,3})?|noteOff( \d{1,3})?|set (start|end|loopStart|loopEnd|tune|gain|beats) -?\d{1,3}(\.\d{1,4})?|set loop [01]|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?( tie)?)|clear|length ([1-9]|1[0-6])|clip (\d|[12]\d|3[01]) (new \d{1,2} \d{1,2}|move \d{1,2}|size \d{1,2}|duplicate|delete|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?( tie)?)|clear|length ([1-9]|1[0-6])|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|volume -?\d{1,2}(\.\d)?|mute (on|off)|solo (on|off)|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|noteOff|buffer \d{2,4}|tempo \d{2,3}(\.\d)?|transport (play|stop)|metronome (on|off)|master volume -?\d{1,2}(\.\d)?)$/;
 
 /** What the engine reports on its own, without being asked. */
 export interface EngineHandlers {
@@ -170,7 +170,7 @@ export class EngineProcess {
       for (const [slot, clip] of track.clips.entries()) {
         this.write(`${prefix} clip ${slot} new ${clip.start} ${clip.bars}`);
         for (const [step, entry] of clip.pattern.entries()) {
-          if (entry) this.write(`${prefix} clip ${slot} step ${step} ${entry.note} ${entry.velocity}`);
+          if (entry) this.write(`${prefix} clip ${slot} step ${step} ${entry.note} ${entry.velocity}${entry.tie ? " tie" : ""}`);
         }
         this.write(`${prefix} clip ${slot} length ${clip.pattern.length}`);
       }
@@ -179,7 +179,7 @@ export class EngineProcess {
       this.write(`${prefix} length ${PATTERN_STEPS}`);
       this.write(`${prefix} clear`);
       for (const [step, entry] of track.pattern.entries()) {
-        if (entry) this.write(`${prefix} step ${step} ${entry.note} ${entry.velocity}`);
+        if (entry) this.write(`${prefix} step ${step} ${entry.note} ${entry.velocity}${entry.tie ? " tie" : ""}`);
       }
       this.write(`${prefix} length ${track.pattern.length}`);
     }
@@ -350,11 +350,12 @@ export class EngineProcess {
   }
 }
 
-/** The steps of a "pattern" or "clip" line: each "-" (off) or "<note>/<velocity>". */
+/** The steps of a "pattern" or "clip" line: each "-" (off) or "<note>/<velocity>", with "/t" after it for a tied step. */
 function parseEntries(tokens: string[]): Pattern {
   return tokens.map((token) => {
-    const match = /^(\d+)\/(\d+)$/.exec(token);
-    return match ? { note: Number(match[1]), velocity: Number(match[2]) } : null;
+    const match = /^(\d+)\/(\d+)(\/t)?$/.exec(token);
+    if (!match) return null;
+    return match[3] ? { note: Number(match[1]), velocity: Number(match[2]), tie: true } : { note: Number(match[1]), velocity: Number(match[2]) };
   });
 }
 

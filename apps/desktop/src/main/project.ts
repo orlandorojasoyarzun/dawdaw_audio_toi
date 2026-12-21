@@ -68,7 +68,7 @@ export function serialize(project: Project, folder: string): string {
 }
 
 function stepsOf(pattern: Pattern) {
-  return pattern.map((step) => (step ? { note: step.note, velocity: step.velocity } : null));
+  return pattern.map((step) => (step ? { note: step.note, velocity: step.velocity, ...(step.tie ? { tie: true } : {}) } : null));
 }
 
 function portablePath(path: string, folder: string): string {
@@ -149,7 +149,9 @@ function parsePattern(rawLength: unknown, rawSteps: unknown): Pattern {
   return emptyPattern(Math.round(number(rawLength, 1, PATTERN_STEPS, PATTERN_STEPS))).map((_, i) => {
     const step = steps[i];
     if (!isRecord(step)) return null;
-    return { note: Math.round(number(step["note"], 0, 127, 60)), velocity: Math.round(number(step["velocity"], 1, 127, 100)) };
+    const note = Math.round(number(step["note"], 0, 127, 60));
+    const velocity = Math.round(number(step["velocity"], 1, 127, 100));
+    return step["tie"] === true ? { note, velocity, tie: true } : { note, velocity };
   });
 }
 
