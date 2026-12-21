@@ -54,7 +54,7 @@ public:
         noteVelocity = velocity;
 
         adsr.setSampleRate (getSampleRate());
-        adsr.setParameters ({ attackSeconds, 0.0f, 1.0f, releaseSeconds });
+        applyEnvelope();
         adsr.noteOn();
         position.store (static_cast<float> (params.start.load()));
     }
@@ -85,6 +85,7 @@ public:
         }
 
         // The knobs are read once per block, not per sample: cheap, and still heard within a few ms.
+        applyEnvelope();
         const double endFrame = params.end.load() * static_cast<double> (length);
         float loopFrom = 0.0f;
         float loopTo = 1.0f;
@@ -165,8 +166,11 @@ private:
         position.store (-1.0f);
     }
 
-    static constexpr float attackSeconds = 0.002f;
-    static constexpr float releaseSeconds = 0.08f; // long enough to avoid a click on note-off
+    // Turning an envelope knob is heard by the notes that are already sounding, too.
+    void applyEnvelope()
+    {
+        adsr.setParameters ({ params.attack.load(), params.decay.load(), params.sustain.load(), params.release.load() });
+    }
 
     const SampleParams& params;
     const TransportClock& clock;
