@@ -29,6 +29,16 @@ export const PROJECT_EXTENSION = "dawdaw";
 
 export const DEFAULT_PARAMS: SamplerParams = { start: 0, end: 1, loopStart: 0, loopEnd: 1, loop: false, tune: 0, gainDb: 0, beats: 0 };
 
+/** A project with nothing in it: the state the app starts in. */
+export function emptyProject(): Project {
+  return {
+    tempo: 120,
+    metronome: false,
+    master: 0,
+    tracks: Array.from({ length: TRACK_COUNT }, () => ({ sample: null, params: DEFAULT_PARAMS, volumeDb: 0, muted: false, pattern: emptyPattern(PATTERN_STEPS), clips: [] })),
+  };
+}
+
 /** The text of a project file. A sample inside the project's folder is written relative to it, so the folder can be moved. */
 export function serialize(project: Project, folder: string): string {
   const file = {

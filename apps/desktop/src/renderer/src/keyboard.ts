@@ -57,7 +57,7 @@ export interface EditorControls {
   /** True while the list of shortcuts covers the screen: then only closing it works. */
   helpOpen(): boolean;
   /** Cmd/Ctrl+S, +Shift+S and +O. */
-  project(action: "save" | "saveAs" | "open"): void;
+  project(action: "save" | "saveAs" | "open" | "new"): void;
 }
 
 /** Wires the keyboard to the engine and the editor. Returns a function that removes the listeners. */
@@ -80,7 +80,7 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
         editor.duplicateClip();
         return;
       }
-      const action = event.code === "KeyS" ? (event.shiftKey ? "saveAs" : "save") : event.code === "KeyO" && !event.shiftKey ? "open" : null;
+      const action = event.code === "KeyS" ? (event.shiftKey ? "saveAs" : "save") : event.code === "KeyO" && !event.shiftKey ? "open" : event.code === "KeyN" && !event.shiftKey ? "new" : null;
       if (action === null) return;
       event.preventDefault();
       releaseAll(); // the file dialog swallows key-up events

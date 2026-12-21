@@ -30,6 +30,7 @@ function columns(mod: string): readonly (readonly Section[])[] {
         [
           [`${mod}+S`, "SAVE"],
           [`${mod}+SHIFT+S`, "SAVE AS"],
+          [`${mod}+N`, "NEW PROJECT"],
           [`${mod}+O`, "OPEN PROJECT"],
         ],
       ],

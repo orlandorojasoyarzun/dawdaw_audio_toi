@@ -8,8 +8,8 @@ export interface DawdawApi {
     send(command: string): void;
     /** Opens the file picker and loads the chosen audio file into the given track (0-based). */
     openSample(track: number): Promise<void>;
-    /** Saves the project ("save" asks for a name only the first time), saves it under a new name, or opens one. The dialogs open in the main process. */
-    runProject(action: "save" | "saveAs" | "open"): Promise<void>;
+    /** Saves the project ("save" asks for a name only the first time), saves it under a new name, opens one, or starts an empty one (after asking). The dialogs open in the main process. */
+    runProject(action: "save" | "saveAs" | "open" | "new"): Promise<void>;
     /** Called when a clip is made or changed, with the clip, or deleted, with null. */
     onClip(callback: (track: number, slot: number, clip: Clip | null) => void): () => void;
     /** Called with a track's volume and mute switch after every change to them. */

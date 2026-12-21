@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 
 import { EngineProcess } from "./engine";
-import { PROJECT_EXTENSION, parse, serialize } from "./project";
+import { PROJECT_EXTENSION, emptyProject, parse, serialize } from "./project";
 
 // In development the engine is the binary built under engine/build. Override with DAWDAW_ENGINE.
 function engineBinaryPath(): string {
@@ -128,10 +128,28 @@ void app.whenReady().then(() => {
     notice(missing.length === 0 ? `LOADED ${basename(path)}`.toUpperCase() : `MISSING ${missing.length} SAMPLE: ${missing[0]}`.toUpperCase());
   };
 
+  // Everything not saved is lost, so ask first.
+  const newProject = async (parent: BrowserWindow | null) => {
+    const options = {
+      type: "question" as const,
+      message: "Start a new project?",
+      detail: "Anything you have not saved will be lost.",
+      buttons: ["New project", "Cancel"],
+      defaultId: 1,
+      cancelId: 1,
+    };
+    const result = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+    if (result.response !== 0) return;
+    engine.restore(emptyProject());
+    setProjectFile(null);
+    notice("NEW PROJECT");
+  };
+
   ipcMain.handle("project:run", async (event, action: unknown) => {
     const parent = BrowserWindow.fromWebContents(event.sender);
     if (action === "save" || action === "saveAs") await saveProject(parent, action === "saveAs");
     else if (action === "open") await openProject(parent);
+    else if (action === "new") await newProject(parent);
   });
 
   createWindow();
