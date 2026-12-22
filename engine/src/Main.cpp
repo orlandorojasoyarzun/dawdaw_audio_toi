@@ -86,6 +86,8 @@ void printLoadedSample (int track, const Track::LoadedSample& loaded)
 //          <attack s> <decay s> <sustain 0..1> <release s>
 //          <filter 0 off|1 low pass|2 high pass|3 band pass> <cutoff Hz> <resonance 0..1> <filter amount in octaves>
 //          <filter attack s> <filter decay s> <filter sustain 0..1> <filter release s>
+//          <lfo destination 0 off|1 cutoff|2 pitch|3 volume> <lfo shape 0-5> <lfo amount 0..1> <lfo sync 0|1> <lfo rate Hz>
+//          <lfo division 0-7> <lfo phase 0..1>
 void printParams (int track, const SampleParams& params)
 {
     std::ostringstream out;
@@ -97,7 +99,9 @@ void printParams (int track, const SampleParams& params)
         << std::setprecision (3) << ' ' << params.attack.load() << ' ' << params.decay.load() << ' ' << params.sustain.load() << ' ' << params.release.load()
         << ' ' << params.filterType.load() << std::setprecision (1) << ' ' << params.cutoff.load()
         << std::setprecision (3) << ' ' << params.resonance.load() << ' ' << params.filterAmount.load() << ' ' << params.filterAttack.load()
-        << ' ' << params.filterDecay.load() << ' ' << params.filterSustain.load() << ' ' << params.filterRelease.load();
+        << ' ' << params.filterDecay.load() << ' ' << params.filterSustain.load() << ' ' << params.filterRelease.load()
+        << ' ' << params.lfoDest.load() << ' ' << params.lfoShape.load() << ' ' << params.lfoAmount.load() << ' ' << params.lfoSync.load()
+        << std::setprecision (2) << ' ' << params.lfoRate.load() << std::setprecision (3) << ' ' << params.lfoDivision.load() << ' ' << params.lfoPhase.load();
     emit (out.str());
 }
 
@@ -282,6 +286,10 @@ private:
 //   track <n> set <filter|cutoff|resonance|filterAmount|filterAttack|filterDecay|filterSustain|filterRelease> <number>
 //        filter: 0 off, 1 low pass, 2 high pass, 3 band pass; cutoff in Hz (20 to 20000); resonance 0 to 1;
 //        filterAmount: how many octaves the filter's own ADSR (the filter* times and level) moves the cutoff, -8 to 8
+//   track <n> set <lfoDest|lfoShape|lfoAmount|lfoSync|lfoRate|lfoDivision|lfoPhase> <number>
+//        lfoDest: 0 off, 1 cutoff, 2 pitch, 3 volume; lfoShape: 0 sine, 1 triangle, 2 square, 3 saw up, 4 saw down, 5 sample and hold;
+//        lfoAmount 0 to 1 (up to 4 octaves of cutoff, 12 semitones of pitch, or all the volume); lfoSync 0 for Hz, 1 for the tempo;
+//        lfoRate in Hz (0.05 to 20); lfoDivision 0 to 7: 1/16, 1/8, 1/4, 1/2 note, 1, 2, 4, 8 bars; lfoPhase 0 to 1
 //        positions are 0..1 of the file, tune is in semitones, gain in dB, loop is 0 or 1,
 //        beats is how many beats start..end lasts (0 = off: the sample keeps its own speed)
 //   track <n> step <0-15> <note 0-127> [velocity 1-127] [tie]   turn a step of the pattern on (or change it);

@@ -5,6 +5,7 @@
 
 #include "Envelope.h"
 #include "Filter.h"
+#include "Lfo.h"
 #include "SampleParams.h"
 #include "TransportClock.h"
 
@@ -59,6 +60,8 @@ public:
         filterEnvelope.setSampleRate (getSampleRate());
         filter.setSampleRate (getSampleRate());
         filter.reset();
+        lfo.setSampleRate (getSampleRate());
+        lfo.retrigger (params.lfoPhase.load(), ++noteCounter);
         applyEnvelope();
         adsr.noteOn();
         filterEnvelope.noteOn();
@@ -115,14 +118,23 @@ public:
             baseRatio = sourceFramesPerBeat / outputFramesPerBeat;
         }
 
-        // One octave up = twice as fast. At the root note with no tune this factor is exactly 1.
-        const double pitchRatio = std::pow (2.0, (semitonesFromRoot + params.tune.load()) / 12.0) * baseRatio;
+        // One octave up = twice as fast. At the root note with no tune this factor is exactly 1. With the LFO on the pitch, the
+        // ratio is worked out again every few samples, below.
+        const float semitones = static_cast<float> (semitonesFromRoot) + params.tune.load();
+        double pitchRatio = std::pow (2.0, semitones / 12.0) * baseRatio;
         const float blockGain = noteVelocity * juce::Decibels::decibelsToGain (params.gainDb.load());
 
         const auto filterType = Filter::typeFromNumber (params.filterType.load());
         const float cutoff = params.cutoff.load();
         const float resonance = params.resonance.load();
         const float filterAmount = params.filterAmount.load();
+
+        // The LFO: what it moves and how far, and its speed for this block (the tempo may have changed).
+        const int lfoDest = params.lfoDest.load();
+        const float lfoAmount = params.lfoAmount.load();
+        lfo.setShape (static_cast<Lfo::Shape> (std::clamp (params.lfoShape.load(), 0, Lfo::shapeCount - 1)));
+        const float lfoCycles = Lfo::cyclesPerSecond (params.lfoSync.load() != 0, params.lfoRate.load(), params.lfoDivision.load(), clock.blockBpm);
+        float wave = 0.0f;
 
         const float* left = sample->data.getReadPointer (0);
         const float* right = sample->data.getNumChannels() > 1 ? sample->data.getReadPointer (1) : left;
@@ -135,12 +147,22 @@ public:
             const int index = std::min (static_cast<int> (sourcePosition), length - 1); // never read past the end
             const int next = std::min (index + 1, length - 1);
             const float fraction = static_cast<float> (sourcePosition - index);
-            const float level = adsr.getNextSample() * blockGain;
+            // The wave runs all the time, whatever it moves, so the phase is right when the destination is switched.
+            wave = lfo.next (lfoCycles);
+            float level = adsr.getNextSample() * blockGain;
+            if (lfoDest == 3)
+                level *= Lfo::volumeFactor (lfoAmount, wave);
 
             // The filter's envelope runs all the time, so that turning the filter on mid-note finds it in the right place.
             const float opening = filterEnvelope.getNextSample();
             if ((i & (Filter::controlInterval - 1)) == 0)
-                filter.setTarget (filterType, cutoff, filterAmount * opening, resonance);
+            {
+                const float lfoOctaves = lfoDest == 1 ? wave * Lfo::cutoffOctaves (lfoAmount) : 0.0f;
+                filter.setTarget (filterType, cutoff, filterAmount * opening + lfoOctaves, resonance);
+
+                if (lfoDest == 2)
+                    pitchRatio = std::pow (2.0, (semitones + wave * Lfo::pitchSemitones (lfoAmount)) / 12.0) * baseRatio;
+            }
 
             float sampleLeft = left[index] + (left[next] - left[index]) * fraction;
             float sampleRight = right[index] + (right[next] - right[index]) * fraction;
@@ -203,6 +225,8 @@ private:
     Envelope adsr;
     Envelope filterEnvelope;
     Filter filter;
+    Lfo lfo;
+    std::uint32_t noteCounter = 0; // a different seed for the random shape at every note
     double sourcePosition = 0.0;
     int semitonesFromRoot = 0;
     float noteVelocity = 1.0f;

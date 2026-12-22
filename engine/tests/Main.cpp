@@ -7,6 +7,7 @@ int main()
 {
     runEnvelopeTests();
     runFilterTests();
+    runLfoTests();
 
     if (failures == 0)
         std::printf ("ALL CHECKS PASSED\n");

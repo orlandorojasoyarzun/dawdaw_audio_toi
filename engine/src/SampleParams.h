@@ -41,6 +41,17 @@ struct SampleParams
     std::atomic<float> filterDecay { 0.25f };
     std::atomic<float> filterSustain { 0.0f };
     std::atomic<float> filterRelease { 0.1f };
+    // The LFO: one slow wave that moves one thing. `lfoDest` 0 off, 1 cutoff, 2 pitch, 3 volume; `lfoShape` 0 sine, 1 triangle,
+    // 2 square, 3 saw up, 4 saw down, 5 sample and hold. `lfoAmount` 0..1 is how far (see Lfo for what that means for each
+    // destination). The rate is in Hz, or, with `lfoSync` on, a division of the tempo (`lfoDivision` 0..7: 1/16, 1/8, 1/4,
+    // 1/2 note, 1, 2, 4, 8 bars; see Lfo::divisionBeats). `lfoPhase` 0..1 is where in its cycle every note starts the wave.
+    std::atomic<int> lfoDest { 0 };
+    std::atomic<int> lfoShape { 0 };
+    std::atomic<float> lfoAmount { 0.5f };
+    std::atomic<int> lfoSync { 0 };
+    std::atomic<float> lfoRate { 1.0f };
+    std::atomic<int> lfoDivision { 2 };
+    std::atomic<float> lfoPhase { 0.0f };
 
     // Two points can never touch: a region of zero length would stop the loop or the note.
     static constexpr float minRegion = 0.0005f;
@@ -81,6 +92,15 @@ struct SampleParams
         if (name == "filterDecay")    return store (filterDecay, juce::jlimit (0.0f, maxEnvelopeSeconds, v), applied);
         if (name == "filterSustain")  return store (filterSustain, juce::jlimit (0.0f, 1.0f, v), applied);
         if (name == "filterRelease")  return store (filterRelease, juce::jlimit (minRelease, maxEnvelopeSeconds, v), applied);
+
+        if (name == "lfoAmount")      return store (lfoAmount, juce::jlimit (0.0f, 1.0f, v), applied);
+        if (name == "lfoRate")        return store (lfoRate, juce::jlimit (0.05f, 20.0f, v), applied);
+        if (name == "lfoPhase")       return store (lfoPhase, juce::jlimit (0.0f, 1.0f, v), applied);
+
+        if (name == "lfoDest")        return storeInt (lfoDest, juce::jlimit (0, 3, static_cast<int> (std::lround (v))), applied);
+        if (name == "lfoShape")       return storeInt (lfoShape, juce::jlimit (0, 5, static_cast<int> (std::lround (v))), applied);
+        if (name == "lfoSync")        return storeInt (lfoSync, v != 0.0f ? 1 : 0, applied);
+        if (name == "lfoDivision")    return storeInt (lfoDivision, juce::jlimit (0, 7, static_cast<int> (std::lround (v))), applied);
 
         if (name == "filter")
         {
@@ -127,6 +147,13 @@ struct SampleParams
     }
 
 private:
+    static juce::String storeInt (std::atomic<int>& target, int value, double& applied)
+    {
+        target.store (value);
+        applied = value;
+        return {};
+    }
+
     static juce::String store (std::atomic<float>& target, float value, double& applied)
     {
         target.store (value);
