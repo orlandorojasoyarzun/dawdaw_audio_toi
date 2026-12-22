@@ -9,7 +9,7 @@ import { Framebuffer } from "./screen/gfx.ts";
 import { envelopeFromPointer } from "./screen/layout.ts";
 import { VISIBLE_BARS, drawArrangement, stepAt } from "./screen/arrangement.ts";
 import { drawHelp } from "./screen/help.ts";
-import { MASTER, STRIPS, drawMixer } from "./screen/mixer.ts";
+import { MASTER, STRIPS, dbAtY, drawMixer, mixerHit } from "./screen/mixer.ts";
 import { drawSampleEditor } from "./screen/sampleEditor.ts";
 import { setStatusNotice } from "./screen/status.ts";
 import { SCREEN_H, SCREEN_W } from "./screen/theme.ts";
@@ -202,20 +202,29 @@ export function App() {
       redraw();
     };
     // The mixer: a fader moves in dB; the engine clamps it and answers with the value it applied.
+    const setVolume = (index: number, db: number) => {
+      engine.send(index === MASTER ? `master volume ${db}` : `track ${index} volume ${db}`);
+    };
     const changeVolume = (delta: number) => {
       const current = strip === MASTER ? masterDb : channels[strip]!.volumeDb;
-      const db = Math.round(Math.min(MAX_VOLUME_DB, Math.max(MIN_VOLUME_DB, current + delta)) * 10) / 10;
-      engine.send(strip === MASTER ? `master volume ${db}` : `track ${strip} volume ${db}`);
+      setVolume(strip, Math.round(Math.min(MAX_VOLUME_DB, Math.max(MIN_VOLUME_DB, current + delta)) * 10) / 10);
     };
-    const toggleSolo = () => {
-      const index = view === "mixer" ? strip : track;
+    const toggleSolo = (index = view === "mixer" ? strip : track) => {
       if (index === MASTER) return;
       engine.send(`track ${index} solo ${channels[index]!.solo ? "off" : "on"}`);
     };
-    const toggleMute = () => {
-      const index = view === "mixer" ? strip : track;
+    const toggleMute = (index = view === "mixer" ? strip : track) => {
       if (index === MASTER) return;
       engine.send(`track ${index} mute ${channels[index]!.muted ? "off" : "on"}`);
+    };
+    // A fader being dragged with the mouse, and the last volume sent for it.
+    let faderDrag: { strip: number; lastSent: number } | null = null;
+    const dragFader = (y: number) => {
+      if (!faderDrag) return;
+      const db = dbAtY(y);
+      if (db === faderDrag.lastSent) return;
+      faderDrag.lastSent = db;
+      setVolume(faderDrag.strip, db);
     };
     const toggleTrack = () => {
       if (!samples[track]) return;
@@ -416,9 +425,31 @@ export function App() {
     const stopMouse = installMouse(canvas, {
       enabled: () => view === "sample",
       blocked: () => helpOpen,
-      clickOther(x, y) {
+      pressOther(x, y) {
+        if (view === "mixer") {
+          const hit = mixerHit(x, y);
+          if (!hit) return false;
+          strip = hit.strip;
+          if (hit.kind === "mute") toggleMute(hit.strip);
+          else if (hit.kind === "solo") toggleSolo(hit.strip);
+          else if (hit.kind === "fader") {
+            faderDrag = { strip: hit.strip, lastSent: Number.NaN };
+            dragFader(y);
+          }
+          redraw();
+          return hit.kind === "fader";
+        }
         const index = view === "arrangement" ? stepAt(x, y, shown().length) : null;
         if (index !== null) toggleStep(index);
+        return false;
+      },
+      dragOther(_x, y) {
+        dragFader(y);
+      },
+      doubleClickOther(x, y) {
+        if (view !== "mixer") return;
+        const hit = mixerHit(x, y);
+        if (hit?.kind === "fader") setVolume(hit.strip, 0); // back to unity
       },
       view: current,
       selectTab,

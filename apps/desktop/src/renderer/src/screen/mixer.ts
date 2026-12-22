@@ -100,3 +100,26 @@ export function drawMixer(fb: Framebuffer, view: MixerView): void {
 
   drawStatusBar(fb, view.transport);
 }
+
+/** What a point of the 640x360 screen is over on the Mixer. */
+export type MixerHit = { kind: "fader" | "mute" | "solo" | "strip"; strip: number };
+
+/** The strip a point is in, and the part of it: the fader column, a button, or the rest of the strip. */
+export function mixerHit(x: number, y: number): MixerHit | null {
+  const strip = Math.floor((x - FIRST_COL * CELL_W) / STRIP_W);
+  if (strip < 0 || strip >= STRIPS || y < LABEL_ROW * CELL_H || y >= (SOLO_ROW + 1) * CELL_H) return null;
+  const inButton = x - (FIRST_COL + strip * STRIP_COLS + 1) * CELL_W < 6 * CELL_W && x >= (FIRST_COL + strip * STRIP_COLS + 1) * CELL_W;
+  if (strip !== MASTER && inButton && y >= MUTE_ROW * CELL_H && y < (MUTE_ROW + 1) * CELL_H) return { kind: "mute", strip };
+  if (strip !== MASTER && inButton && y >= SOLO_ROW * CELL_H) return { kind: "solo", strip };
+  // The fader column: the handle sticks out 8 px on each side of the slot, and a little above and below.
+  const slotX = FIRST_COL * CELL_W + strip * STRIP_W + Math.floor((STRIP_W - SLOT_W) / 2);
+  if (x >= slotX - 8 && x < slotX + SLOT_W + 8 && y >= FADER_TOP - 6 && y < FADER_TOP + FADER_H + 6) return { kind: "fader", strip };
+  return { kind: "strip", strip };
+}
+
+/** The volume a pointer height stands for, in tenths of a dB. It sticks to 0 dB when it is close, so unity is easy to hit. */
+export function dbAtY(y: number): number {
+  const fraction = Math.min(1, Math.max(0, (FADER_TOP + FADER_H - y) / FADER_H));
+  const db = Math.round((MIN_VOLUME_DB + fraction * (MAX_VOLUME_DB - MIN_VOLUME_DB)) * 10) / 10;
+  return Math.abs(db) < 0.5 ? 0 : db;
+}
