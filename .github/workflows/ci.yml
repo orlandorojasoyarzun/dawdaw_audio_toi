@@ -19,7 +19,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # Windows is on hold: add windows-latest back when its port resumes.
+        os: [macos-15]
     steps:
       - uses: actions/checkout@v7
 
@@ -42,7 +43,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # Windows is on hold: add windows-latest back when its port resumes.
+        os: [macos-15]
     steps:
       # Tracktion Engine and the JUCE inside it are git submodules.
       - uses: actions/checkout@v7
