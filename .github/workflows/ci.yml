@@ -65,3 +65,7 @@ jobs:
       - name: Build
         working-directory: engine
         run: cmake --build --preset release
+
+      - name: Test
+        working-directory: engine
+        run: ctest --test-dir build/release --output-on-failure
