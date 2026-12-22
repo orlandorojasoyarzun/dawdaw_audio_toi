@@ -1,5 +1,5 @@
 import type { LoadedSample } from "../../../shared/sample.ts";
-import { ENVELOPE_FIELDS, ENVELOPE_TAB, ENV_FILTER_FIELDS, FILTER_FIELDS, FILTER_TAB, LFO_DIVISIONS, LFO_FIELDS, PARAM_TABS } from "../parameters.ts";
+import { ENVELOPE_FIELDS, ENVELOPE_TAB, ENV_FILTER_FIELDS, FILTER_FIELDS, FILTER_TAB, LFO_CUTOFF_OCTAVES, LFO_DIVISIONS, LFO_FIELDS, PARAM_TABS } from "../parameters.ts";
 import type { Framebuffer } from "./gfx.ts";
 import {
   type EditorView,
@@ -295,9 +295,36 @@ function drawFilterPlot(fb: Framebuffer, view: EditorView): void {
   }
   fb.text(1, Math.floor(plotDbY(0) / CELL_H) - 1, "0DB", SHADOW);
 
+  const on = params.filter !== 0;
+
+  // With the LFO on the cutoff the curve slides to and fro: the stretch it covers is marked on the frequency axis, and its two
+  // ends drawn as thin dotted curves, so it is clear how far the sweep goes.
+  if (params.lfoDest === 1 && params.lfoAmount > 0) {
+    const octaves = LFO_CUTOFF_OCTAVES * params.lfoAmount;
+    const low = Math.max(20, params.cutoff / 2 ** octaves);
+    const high = Math.min(20000, params.cutoff * 2 ** octaves);
+    if (on) {
+      for (const edge of [low, high]) {
+        let previous = 0;
+        for (let i = 0; i < w; i++) {
+          const db = filterGainDb(params.filter, edge, params.resonance, 20 * 1000 ** (i / (w - 1)));
+          const y = plotDbY(db);
+          if (i > 0 && db > PLOT_DB_FLOOR && i % 8 < 5) drawLine(fb, left + i - 1, previous, left + i, y, 1, SHADOW);
+          previous = y;
+        }
+      }
+    }
+    const barY = bottom - 8;
+    const x0 = plotX(low);
+    const x1 = plotX(high);
+    fb.rect(x0, barY, x1 - x0 + 1, 3, INK);
+    fb.rect(x0, barY - 3, 2, 9, INK);
+    fb.rect(x1 - 1, barY - 3, 2, 9, INK);
+    fb.text(Math.max(0, Math.round((x0 + x1) / 2 / CELL_W - 2)), Math.floor((barY - 14) / CELL_H), "LFO", INK);
+  }
+
   // The curve, a column at a time. Off, it is the flat line at 0 dB. All the light edges go first, then the dark line over
   // them, or each piece would wipe out the end of the one before.
-  const on = params.filter !== 0;
   const ys: number[] = [];
   const visible: boolean[] = []; // where the curve is below the bottom of the plot it just leaves it, as in Ableton
   for (let i = 0; i < w; i++) {
