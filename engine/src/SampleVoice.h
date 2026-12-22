@@ -3,6 +3,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include "Envelope.h"
 #include "SampleParams.h"
 #include "TransportClock.h"
 
@@ -32,7 +33,7 @@ public:
     const int rootNote; // the note that plays the file at its original pitch
 };
 
-/** Plays a SampleSound at the pitch of the note, with a short fade in and out. */
+/** Plays a SampleSound at the pitch of the note, shaped by the track's volume envelope. */
 class SampleVoice : public juce::SynthesiserVoice
 {
 public:
@@ -174,7 +175,7 @@ private:
 
     const SampleParams& params;
     const TransportClock& clock;
-    juce::ADSR adsr;
+    Envelope adsr;
     double sourcePosition = 0.0;
     int semitonesFromRoot = 0;
     float noteVelocity = 1.0f;
