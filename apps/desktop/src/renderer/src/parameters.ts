@@ -75,6 +75,14 @@ export const DEFAULT_PARAMS: SamplerParams = {
   decay: 0,
   sustain: 1,
   release: 0.08,
+  filter: 0,
+  cutoff: 1000,
+  resonance: 0.2,
+  filterAmount: 0,
+  filterAttack: 0.002,
+  filterDecay: 0.25,
+  filterSustain: 0,
+  filterRelease: 0.1,
 };
 
 const DECIMALS: Record<ParamKind, number> = { position: 4, semitones: 2, decibels: 1, switch: 0, beats: 2, envelope: 3 };

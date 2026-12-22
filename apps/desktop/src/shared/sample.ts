@@ -30,6 +30,16 @@ export interface SamplerParams {
   decay: number;
   sustain: number;
   release: number;
+  /** The filter of every note: 0 off, 1 low pass, 2 high pass, 3 band pass; the cutoff in Hz; the resonance 0..1. */
+  filter: number;
+  cutoff: number;
+  resonance: number;
+  /** The filter's own envelope: how many octaves it moves the cutoff at its full level (negative closes it), then its ADSR. */
+  filterAmount: number;
+  filterAttack: number;
+  filterDecay: number;
+  filterSustain: number;
+  filterRelease: number;
 }
 
 /** The engine's clock, as it reports it. Bars and beats count from 1, in 4/4. */

@@ -24,10 +24,10 @@ export interface Project {
 }
 
 const FORMAT = "dawdaw-project";
-const VERSION = 3; // 3 added the envelope, 2 the clips; older files simply lack them
+const VERSION = 4; // 4 added the filter, 3 the envelope, 2 the clips; older files simply lack them
 export const PROJECT_EXTENSION = "dawdaw";
 
-export const DEFAULT_PARAMS: SamplerParams = { start: 0, end: 1, loopStart: 0, loopEnd: 1, loop: false, tune: 0, gainDb: 0, beats: 0, attack: 0.002, decay: 0, sustain: 1, release: 0.08 };
+export const DEFAULT_PARAMS: SamplerParams = { start: 0, end: 1, loopStart: 0, loopEnd: 1, loop: false, tune: 0, gainDb: 0, beats: 0, attack: 0.002, decay: 0, sustain: 1, release: 0.08, filter: 0, cutoff: 1000, resonance: 0.2, filterAmount: 0, filterAttack: 0.002, filterDecay: 0.25, filterSustain: 0, filterRelease: 0.1 };
 
 /** A project with nothing in it: the state the app starts in. */
 export function emptyProject(): Project {
@@ -61,6 +61,14 @@ export function serialize(project: Project, folder: string): string {
       decay: track.params.decay,
       sustain: track.params.sustain,
       release: track.params.release,
+      filter: track.params.filter,
+      cutoff: track.params.cutoff,
+      resonance: track.params.resonance,
+      filterAmount: track.params.filterAmount,
+      filterAttack: track.params.filterAttack,
+      filterDecay: track.params.filterDecay,
+      filterSustain: track.params.filterSustain,
+      filterRelease: track.params.filterRelease,
       volume: track.volumeDb,
       muted: track.muted,
       length: track.pattern.length,
@@ -144,6 +152,14 @@ function parseTrack(raw: Record<string, unknown>, folder: string): ProjectTrack 
       decay: number(raw["decay"], 0, 5, DEFAULT_PARAMS.decay),
       sustain: number(raw["sustain"], 0, 1, DEFAULT_PARAMS.sustain),
       release: number(raw["release"], 0.005, 5, DEFAULT_PARAMS.release),
+      filter: Math.round(number(raw["filter"], 0, 3, DEFAULT_PARAMS.filter)),
+      cutoff: number(raw["cutoff"], 20, 20000, DEFAULT_PARAMS.cutoff),
+      resonance: number(raw["resonance"], 0, 1, DEFAULT_PARAMS.resonance),
+      filterAmount: number(raw["filterAmount"], -8, 8, DEFAULT_PARAMS.filterAmount),
+      filterAttack: number(raw["filterAttack"], 0.001, 5, DEFAULT_PARAMS.filterAttack),
+      filterDecay: number(raw["filterDecay"], 0, 5, DEFAULT_PARAMS.filterDecay),
+      filterSustain: number(raw["filterSustain"], 0, 1, DEFAULT_PARAMS.filterSustain),
+      filterRelease: number(raw["filterRelease"], 0.005, 5, DEFAULT_PARAMS.filterRelease),
     },
     volumeDb: number(raw["volume"], MIN_VOLUME_DB, MAX_VOLUME_DB, 0),
     muted: raw["muted"] === true,
