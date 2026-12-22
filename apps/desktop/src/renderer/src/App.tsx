@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-import { MAX_BARS, MAX_BPM, MAX_CLIPS, MAX_VOLUME_DB, MIN_BPM, MIN_VOLUME_DB, PATTERN_STEPS, TRACK_COUNT, type Channel, type Clip, type LoadedSample, type Pattern, type SamplerParams, type Transport } from "../../shared/sample.ts";
+import { MAX_BARS, MAX_BPM, MAX_CLIPS, MAX_VOLUME_DB, MIN_BPM, MIN_VOLUME_DB, PATTERN_STEPS, TRACK_COUNT, type Channel, type Clip, type LoadedSample, type Pattern, type PatternStep, type SamplerParams, type Transport } from "../../shared/sample.ts";
 import { DEFAULT_GENERATOR, GENERATOR_FIELDS, nudge, nudgeSteps, randomCommand, type GeneratorSettings } from "./generator.ts";
 import { installKeyboard } from "./keyboard.ts";
 import { installMouse } from "./mouse.ts";
@@ -44,6 +44,7 @@ export function App() {
     let scroll = 0;
     let cursor = 0; // the selected step, 0..15
     let lastNote = 60; // the note a step gets when it is switched on: the last one the user set
+    let lastVelocity = 100; // and its velocity, the same way
     let generator: GeneratorSettings = DEFAULT_GENERATOR;
     let generatorField = 0; // index into GENERATOR_FIELDS
     let tab = 0;
@@ -264,12 +265,14 @@ export function App() {
       focus = "steps"; // a click on a step also takes the keys there
       cursor = Math.min(index, shown().length - 1);
       const step = shown()[cursor];
-      sendStep(cursor, step ? null : lastNote, step?.velocity);
+      sendStep(cursor, step ? null : lastNote, lastVelocity);
       redraw();
     };
     // Painting steps with the mouse: a press decides whether the drag switches steps on or off (the opposite of the
     // step pressed), and every step the pointer crosses after that is set the same way.
-    let paint: { on: boolean; last: number } | null = null;
+    // A press on a step that is on waits to see what it is: a click switches it off, a drag up or down sets its
+    // velocity, a drag sideways switches off the steps it crosses.
+    let paint: { on: boolean; last: number; pending?: { x: number; y: number; step: PatternStep }; velocity?: { from: number; y0: number; sent: number; step: PatternStep } } | null = null;
     const paintTo = (index: number) => {
       if (!paint) return;
       const step = Math.min(index, shown().length - 1);
@@ -278,7 +281,7 @@ export function App() {
       // Steps skipped by a fast drag are painted too, so the line has no holes.
       for (let i = Math.min(from, step); i <= Math.max(from, step); i++) {
         const current = shown()[i];
-        if (paint.on && !current) sendStep(i, lastNote);
+        if (paint.on && !current) sendStep(i, lastNote, lastVelocity);
         else if (!paint.on && current) sendStep(i, null);
       }
       cursor = step;
@@ -344,11 +347,18 @@ export function App() {
       lastNote = Math.min(127, Math.max(0, step.note + semitones));
       sendStep(cursor, lastNote, step.velocity, step.tie);
     };
+    // Alt+Up/Down: how hard the step is played. The next steps switched on get the same velocity.
+    const changeVelocity = (delta: number) => {
+      const step = shown()[cursor];
+      if (!step) return;
+      lastVelocity = Math.min(127, Math.max(1, step.velocity + delta));
+      sendStep(cursor, step.note, lastVelocity, step.tie);
+    };
     // L: the step plays the whole sample (a tie) or is a normal note again. On an empty step it makes a tied one.
     const toggleTie = () => {
       if (view !== "arrangement" || focus !== "steps" || !editing()) return;
       const step = shown()[cursor];
-      sendStep(cursor, step ? step.note : lastNote, step?.velocity, !step?.tie);
+      sendStep(cursor, step ? step.note : lastNote, step ? step.velocity : lastVelocity, !step?.tie);
     };
 
     const stopKeyboard = installKeyboard(engine, {
@@ -438,6 +448,8 @@ export function App() {
         if (view === "arrangement") {
           if (coarse) {
             if (focus === "steps") moveNote(direction * (alt ? 12 : 1)); // Shift: the note of the step; with Alt, a whole octave
+          } else if (alt && focus === "steps") {
+            changeVelocity(direction * 5);
           } else {
             track = Math.min(TRACK_COUNT - 1, Math.max(0, track - direction)); // up goes to the track above
             clampCursor(); // this track's pattern may be shorter
@@ -507,11 +519,19 @@ export function App() {
         }
         if (index === null || !editing()) return false; // no clip, no steps
         focus = "steps"; // a click on a step also takes the keys there
-        paint = { on: !shown()[index], last: index };
-        paintTo(index);
+        const step = shown()[index];
+        if (step) {
+          paint = { on: false, last: index, pending: { x, y, step } };
+          cursor = index;
+          redraw();
+        } else {
+          paint = { on: true, last: index };
+          paintTo(index);
+        }
         return true;
       },
       releaseOther() {
+        if (paint?.pending) sendStep(paint.last, null); // a click on a step that is on: off
         paint = null;
         faderDrag = null;
         clipDrag = null;
@@ -519,6 +539,23 @@ export function App() {
       dragOther(x, y) {
         if (clipDrag) dragClip(x);
         else if (paint) {
+          if (paint.pending) {
+            const { x: x0, y: y0, step } = paint.pending;
+            if (Math.max(Math.abs(x - x0), Math.abs(y - y0)) < 3) return; // still a click, maybe
+            paint.pending = undefined;
+            if (Math.abs(y - y0) > Math.abs(x - x0)) paint.velocity = { from: step.velocity, y0, sent: step.velocity, step };
+            else paintTo(paint.last); // sideways: the step pressed goes off too, and so do the ones crossed from here
+          }
+          if (paint.velocity) {
+            const { from, y0, step } = paint.velocity;
+            const velocity = Math.min(127, Math.max(1, Math.round(from + (y0 - y) * 3))); // about 3 per pixel; up is harder
+            if (velocity !== paint.velocity.sent) {
+              paint.velocity.sent = velocity;
+              lastVelocity = velocity;
+              sendStep(paint.last, step.note, velocity, step.tie);
+            }
+            return;
+          }
           const index = stepAt(x, y, shown().length, true);
           if (index !== null) paintTo(index);
         } else dragFader(y);

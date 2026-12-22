@@ -148,10 +148,13 @@ function drawSequencer(fb: Framebuffer, view: ArrangementView): void {
 
     if (step) {
       fb.rect(x, STEP_BOX_Y, STEP_BOX_W, STEP_BOX_H, INK);
+      // The velocity: a bar up the right side of the box, as tall as the note is hard.
+      const bar = Math.max(1, Math.round((step.velocity / 127) * (STEP_BOX_H - 6)));
+      fb.rect(x + STEP_BOX_W - 3, STEP_BOX_Y + STEP_BOX_H - 4 - bar, 2, bar, PAPER); // at the edge: a name like D#4 fills the rest of the box
       fb.text(STEP_COL + i * STEP_COLS, PANEL_ROW + 4, noteName(step.note), PAPER);
       if (step.tie) {
         // A tie: a line under the note, and a bridge to the next box, as if the box went on.
-        fb.rect(x + 3, STEP_BOX_Y + STEP_BOX_H - 6, STEP_BOX_W - 6, 2, PAPER);
+        fb.rect(x + 3, STEP_BOX_Y + STEP_BOX_H - 6, STEP_BOX_W - 9, 2, PAPER); // stops short of the velocity bar, on the same bottom edge
         if (i + 1 < length) fb.rect(x + STEP_BOX_W, STEP_BOX_Y + STEP_BOX_H / 2 - 2, stepBoxX(i + 1) - x - STEP_BOX_W, 4, INK);
       }
     } else {
@@ -163,7 +166,7 @@ function drawSequencer(fb: Framebuffer, view: ArrangementView): void {
 
   drawGenerator(fb, view);
   if (view.focus === "steps") {
-    fb.text(1, PANEL_ROW + 8, "L/R:STEP ENTER:ON/OFF L:TIE SHIFT+UP/DN:NOTE +ALT:OCTAVE BKSP:CLEAR", SHADOW);
+    fb.text(1, PANEL_ROW + 8, "L/R:STEP ENTER:ON/OFF L:TIE SHIFT+UP/DN:NOTE ALT+UP/DN:VELOCITY BKSP:CLEAR", SHADOW);
     fb.text(1, PANEL_ROW + 9, "N:SETTING ,/.:CHANGE (SHIFT = BIG STEP) R:RANDOM ESC:TIMELINE", SHADOW);
   } else {
     fb.text(1, PANEL_ROW + 8, "TIMELINE  L/R:BAR UP/DN:TRACK ENTER:NEW CLIP / EDIT STEPS ,/.:SIZE N:SETTINGS", SHADOW);
