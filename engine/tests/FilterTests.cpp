@@ -66,6 +66,18 @@ void bandPassPicksTheCutoff()
     CHECK (at > 2.0f * gainAt (Filter::Type::bandPass, cutoff, 0.5f, cutoff * 8), "stronger than far above: %f", at);
 }
 
+void bandPassHasUnityGainAtTheCutoffWhateverTheResonance()
+{
+    std::printf ("band pass level\n");
+    for (float resonance : { 0.0f, 0.5f, 0.9f })
+    {
+        const float at = gainAt (Filter::Type::bandPass, 1000.0f, resonance, 1000.0f);
+        CHECK (std::abs (at - 1.0f) < 0.05f, "gain at the cutoff with resonance %f: %f", resonance, at);
+    }
+    // More resonance narrows the band: the same distance from the cutoff lets less through.
+    CHECK (gainAt (Filter::Type::bandPass, 1000.0f, 0.9f, 2000.0f) < gainAt (Filter::Type::bandPass, 1000.0f, 0.0f, 2000.0f), "a narrower band at higher resonance");
+}
+
 void resonanceMakesAPeakAtTheCutoff()
 {
     std::printf ("resonance\n");
@@ -242,6 +254,7 @@ void runFilterTests()
     lowPassLetsTheLowsThrough();
     highPassLetsTheHighsThrough();
     bandPassPicksTheCutoff();
+    bandPassHasUnityGainAtTheCutoffWhateverTheResonance();
     resonanceMakesAPeakAtTheCutoff();
     offChangesNothing();
     staysFiniteWhateverItIsToldAndFed();

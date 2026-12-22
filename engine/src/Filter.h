@@ -80,7 +80,7 @@ public:
 
         auto& s = state[static_cast<size_t> (channel & 1)];
         const float v3 = input - s.ic2;
-        const float v1 = a1 * s.ic1 + a2 * v3;      // band pass
+        const float v1 = a1 * s.ic1 + a2 * v3;      // band pass, before it is scaled to unity
         const float v2 = s.ic2 + a2 * s.ic1 + a3 * v3; // low pass
         s.ic1 = 2.0f * v1 - s.ic1;
         s.ic2 = 2.0f * v2 - s.ic2;
@@ -88,7 +88,7 @@ public:
         switch (type)
         {
             case Type::lowPass:  return v2;
-            case Type::bandPass: return v1;
+            case Type::bandPass: return k * v1; // unity at the cutoff whatever the resonance: it only narrows the band
             case Type::highPass: return input - k * v1 - v2;
             case Type::off:      break;
         }
