@@ -63,6 +63,13 @@ function stepBoxX(index: number): number {
   return (STEP_COL + index * STEP_COLS) * CELL_W - 3;
 }
 
+/** The track row and the bar of the timeline under a point of the screen. `bar` is null over the track names. `scroll` is the first bar shown. */
+export function timelineAt(x: number, y: number, scroll: number): { track: number; bar: number | null } | null {
+  const row = Math.floor((y - FIRST_TRACK_ROW * CELL_H) / (TRACK_ROWS * CELL_H));
+  if (y < FIRST_TRACK_ROW * CELL_H || row >= TRACK_COUNT || x < 0 || x >= SCREEN_W) return null;
+  return { track: row, bar: x < TIMELINE_X ? null : scroll + Math.floor((x - TIMELINE_X) / BAR_W) };
+}
+
 /** Which step box is under a point of the screen (in pixels), or null. `anyRow` ignores the height: a drag keeps painting while the pointer wanders off the row. */
 export function stepAt(x: number, y: number, length: number, anyRow = false): number | null {
   if (!anyRow && (y < STEP_BOX_Y - 2 || y >= STEP_BOX_Y + STEP_BOX_H + 2)) return null;

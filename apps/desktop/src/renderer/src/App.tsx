@@ -7,7 +7,7 @@ import { installMouse } from "./mouse.ts";
 import { DEFAULT_PARAMS, ENVELOPE_FIELDS, ENVELOPE_TAB, PARAM_TABS, stepCommand, stepEnvelope } from "./parameters.ts";
 import { Framebuffer } from "./screen/gfx.ts";
 import { envelopeFromPointer } from "./screen/layout.ts";
-import { VISIBLE_BARS, drawArrangement, stepAt } from "./screen/arrangement.ts";
+import { VISIBLE_BARS, drawArrangement, stepAt, timelineAt } from "./screen/arrangement.ts";
 import { drawHelp } from "./screen/help.ts";
 import { MASTER, STRIPS, dbAtY, drawMixer, mixerHit } from "./screen/mixer.ts";
 import { drawSampleEditor } from "./screen/sampleEditor.ts";
@@ -457,6 +457,18 @@ export function App() {
           return hit.kind === "fader";
         }
         const index = view === "arrangement" ? stepAt(x, y, shown().length) : null;
+        if (view === "arrangement" && index === null) {
+          // The timeline: a click puts the cursor on that track and bar, like the arrow keys.
+          const spot = timelineAt(x, y, scroll);
+          if (spot) {
+            track = spot.track;
+            if (spot.bar !== null) bar = Math.min(MAX_BARS - 1, spot.bar);
+            focus = "timeline";
+            clampCursor();
+            redraw();
+          }
+          return false;
+        }
         if (index === null || !editing()) return false; // no clip, no steps
         focus = "steps"; // a click on a step also takes the keys there
         paint = { on: !shown()[index], last: index };
@@ -474,6 +486,12 @@ export function App() {
         } else dragFader(y);
       },
       doubleClickOther(x, y) {
+        if (view === "arrangement") {
+          // A double click on the timeline does what Enter does: edit the clip there, or make a one-bar clip and edit that.
+          const spot = timelineAt(x, y, scroll);
+          if (spot?.bar != null && stepAt(x, y, shown().length) === null) enterClip();
+          return;
+        }
         if (view !== "mixer") return;
         const hit = mixerHit(x, y);
         if (hit?.kind === "fader") setVolume(hit.strip, 0); // back to unity
