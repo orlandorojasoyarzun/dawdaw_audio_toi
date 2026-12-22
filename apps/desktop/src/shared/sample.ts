@@ -40,6 +40,16 @@ export interface SamplerParams {
   filterDecay: number;
   filterSustain: number;
   filterRelease: number;
+  /** The LFO: what it moves (0 off, 1 cutoff, 2 pitch, 3 volume), its shape (0 sine, 1 triangle, 2 square, 3 saw up, 4 saw down,
+      5 sample and hold) and how far (0..1). The rate is in Hz, or, with `lfoSync`, a division of the tempo (0..7: 1/16, 1/8,
+      1/4, 1/2 note, 1, 2, 4, 8 bars). `lfoPhase` 0..1 is where in its cycle each note starts the wave. */
+  lfoDest: number;
+  lfoShape: number;
+  lfoAmount: number;
+  lfoSync: boolean;
+  lfoRate: number;
+  lfoDivision: number;
+  lfoPhase: number;
 }
 
 /** The engine's clock, as it reports it. Bars and beats count from 1, in 4/4. */

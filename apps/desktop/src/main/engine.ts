@@ -6,13 +6,20 @@ import { createInterface } from "node:readline";
 import { MAX_CLIPS, PATTERN_STEPS, TRACK_COUNT, type Channel, type Clip, type LoadedSample, type Pattern, type SamplerParams, type Transport } from "../shared/sample";
 import { DEFAULT_PARAMS, emptyPattern, type Project } from "./project";
 
+// The values of a "params" line from the engine, in the order it sends them after the track number.
+const PARAMS_LINE = [
+  "start", "end", "loopStart", "loopEnd", "loop", "tune", "gainDb", "beats", "attack", "decay", "sustain", "release",
+  "filter", "cutoff", "resonance", "filterAmount", "filterAttack", "filterDecay", "filterSustain", "filterRelease",
+  "lfoDest", "lfoShape", "lfoAmount", "lfoSync", "lfoRate", "lfoDivision", "lfoPhase",
+] as const;
+
 // The only commands the renderer is allowed to forward to the engine.
 // "load" is deliberately missing: only the main process may tell the engine which file to read.
 // "set" takes a plain decimal number; the engine clamps it to the parameter's range.
 // "tempo" takes 20 to 300 with at most one decimal; the engine clamps it anyway.
 // Everything about one track starts with "track <0-7>"; a bare "noteOff" releases every track.
 const ALLOWED_COMMAND =
-  /^(track [0-7] (noteOn \d{1,3}( \d{1,3})?|noteOff( \d{1,3})?|set (start|end|loopStart|loopEnd|tune|gain|beats|attack|decay|sustain|release|resonance|filterAmount|filterAttack|filterDecay|filterSustain|filterRelease) -?\d{1,3}(\.\d{1,4})?|set cutoff \d{2,5}(\.\d)?|set filter [0-3]|set loop [01]|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?( tie)?)|clear|length ([1-9]|1[0-6])|clip (\d|[12]\d|3[01]) (new \d{1,2} \d{1,2}|move \d{1,2}|size \d{1,2}|duplicate|delete|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?( tie)?)|clear|length ([1-9]|1[0-6])|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|volume -?\d{1,2}(\.\d)?|mute (on|off)|solo (on|off)|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|noteOff|buffer \d{2,4}|tempo \d{2,3}(\.\d)?|transport (play|stop)|metronome (on|off)|master volume -?\d{1,2}(\.\d)?)$/;
+  /^(track [0-7] (noteOn \d{1,3}( \d{1,3})?|noteOff( \d{1,3})?|set (start|end|loopStart|loopEnd|tune|gain|beats|attack|decay|sustain|release|resonance|filterAmount|filterAttack|filterDecay|filterSustain|filterRelease|lfoAmount|lfoRate|lfoPhase) -?\d{1,3}(\.\d{1,4})?|set cutoff \d{2,5}(\.\d)?|set filter [0-3]|set lfoDest [0-3]|set lfoShape [0-5]|set lfoSync [01]|set lfoDivision [0-7]|set loop [01]|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?( tie)?)|clear|length ([1-9]|1[0-6])|clip (\d|[12]\d|3[01]) (new \d{1,2} \d{1,2}|move \d{1,2}|size \d{1,2}|duplicate|delete|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?( tie)?)|clear|length ([1-9]|1[0-6])|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|volume -?\d{1,2}(\.\d)?|mute (on|off)|solo (on|off)|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|noteOff|buffer \d{2,4}|tempo \d{2,3}(\.\d)?|transport (play|stop)|metronome (on|off)|master volume -?\d{1,2}(\.\d)?)$/;
 
 /** What the engine reports on its own, without being asked. */
 export interface EngineHandlers {
@@ -170,6 +177,13 @@ export class EngineProcess {
       this.write(`${prefix} set filterDecay ${p.filterDecay.toFixed(3)}`);
       this.write(`${prefix} set filterSustain ${p.filterSustain.toFixed(3)}`);
       this.write(`${prefix} set filterRelease ${p.filterRelease.toFixed(3)}`);
+      this.write(`${prefix} set lfoDest ${p.lfoDest}`);
+      this.write(`${prefix} set lfoShape ${p.lfoShape}`);
+      this.write(`${prefix} set lfoAmount ${p.lfoAmount.toFixed(3)}`);
+      this.write(`${prefix} set lfoSync ${p.lfoSync ? 1 : 0}`);
+      this.write(`${prefix} set lfoRate ${p.lfoRate.toFixed(2)}`);
+      this.write(`${prefix} set lfoDivision ${p.lfoDivision}`);
+      this.write(`${prefix} set lfoPhase ${p.lfoPhase.toFixed(3)}`);
 
       this.write(`${prefix} volume ${track.volumeDb}`);
       this.write(`${prefix} mute ${track.muted ? "on" : "off"}`);
@@ -267,39 +281,54 @@ export class EngineProcess {
 
     if (line.startsWith("params ")) {
       // "params <track> <start> <end> <loopStart> <loopEnd> <loop 0|1> <tune> <gain dB> <beats> <attack s> <decay s> <sustain> <release s>
-      //         <filter 0-3> <cutoff Hz> <resonance> <filter amount octaves> <filter attack s> <filter decay s> <filter sustain> <filter release s>"
-      const match = /^params (\d+) (\S+) (\S+) (\S+) (\S+) ([01]) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) ([0-3]) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+)$/.exec(line);
-      if (match) {
-        const [track, start, end, loopStart, loopEnd, tune, gainDb, beats, attack, decay, sustain, release, cutoff, resonance, filterAmount, filterAttack, filterDecay, filterSustain, filterRelease] = [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 20, 21].map((i) => Number(match[i]));
-        if (
-          isTrack(track) &&
-          [start, end, loopStart, loopEnd, tune, gainDb, beats, attack, decay, sustain, release, cutoff, resonance, filterAmount, filterAttack, filterDecay, filterSustain, filterRelease].every(Number.isFinite)
-        ) {
-          const params: SamplerParams = {
-            start: start!,
-            end: end!,
-            loopStart: loopStart!,
-            loopEnd: loopEnd!,
-            loop: match[6] === "1",
-            tune: tune!,
-            gainDb: gainDb!,
-            beats: beats!,
-            attack: attack!,
-            decay: decay!,
-            sustain: sustain!,
-            release: release!,
-            filter: Number(match[14]),
-            cutoff: cutoff!,
-            resonance: resonance!,
-            filterAmount: filterAmount!,
-            filterAttack: filterAttack!,
-            filterDecay: filterDecay!,
-            filterSustain: filterSustain!,
-            filterRelease: filterRelease!,
-          };
-          this.paramsOf[track] = params;
-          this.handlers.onParams(track, params);
-        }
+      //         <filter 0-3> <cutoff Hz> <resonance> <filter amount octaves> <filter attack s> <filter decay s> <filter sustain> <filter release s>
+      //         <lfo destination 0-3> <lfo shape 0-5> <lfo amount> <lfo sync 0|1> <lfo rate Hz> <lfo division 0-7> <lfo phase>"
+      const parts = line.split(" ").slice(1).map(Number);
+      const v = (name: (typeof PARAMS_LINE)[number]) => parts[1 + PARAMS_LINE.indexOf(name)]!;
+      const whole = (name: (typeof PARAMS_LINE)[number], high: number) => Number.isInteger(v(name)) && v(name) >= 0 && v(name) <= high;
+      if (
+        parts.length === 1 + PARAMS_LINE.length &&
+        parts.every(Number.isFinite) &&
+        isTrack(parts[0]!) &&
+        whole("loop", 1) &&
+        whole("filter", 3) &&
+        whole("lfoDest", 3) &&
+        whole("lfoShape", 5) &&
+        whole("lfoSync", 1) &&
+        whole("lfoDivision", 7)
+      ) {
+        const track = parts[0]!;
+        const params: SamplerParams = {
+          start: v("start"),
+          end: v("end"),
+          loopStart: v("loopStart"),
+          loopEnd: v("loopEnd"),
+          loop: v("loop") === 1,
+          tune: v("tune"),
+          gainDb: v("gainDb"),
+          beats: v("beats"),
+          attack: v("attack"),
+          decay: v("decay"),
+          sustain: v("sustain"),
+          release: v("release"),
+          filter: v("filter"),
+          cutoff: v("cutoff"),
+          resonance: v("resonance"),
+          filterAmount: v("filterAmount"),
+          filterAttack: v("filterAttack"),
+          filterDecay: v("filterDecay"),
+          filterSustain: v("filterSustain"),
+          filterRelease: v("filterRelease"),
+          lfoDest: v("lfoDest"),
+          lfoShape: v("lfoShape"),
+          lfoAmount: v("lfoAmount"),
+          lfoSync: v("lfoSync") === 1,
+          lfoRate: v("lfoRate"),
+          lfoDivision: v("lfoDivision"),
+          lfoPhase: v("lfoPhase"),
+        };
+        this.paramsOf[track] = params;
+        this.handlers.onParams(track, params);
       }
       return true;
     }

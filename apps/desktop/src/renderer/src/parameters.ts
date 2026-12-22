@@ -127,6 +127,13 @@ export const DEFAULT_PARAMS: SamplerParams = {
   filterDecay: 0.25,
   filterSustain: 0,
   filterRelease: 0.1,
+  lfoDest: 0,
+  lfoShape: 0,
+  lfoAmount: 0.5,
+  lfoSync: false,
+  lfoRate: 1,
+  lfoDivision: 2,
+  lfoPhase: 0,
 };
 
 const DECIMALS: Record<ParamKind, number> = { position: 4, semitones: 2, decibels: 1, switch: 0, beats: 2, envelope: 3, filter: 3 };

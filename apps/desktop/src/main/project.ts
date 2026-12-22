@@ -24,10 +24,10 @@ export interface Project {
 }
 
 const FORMAT = "dawdaw-project";
-const VERSION = 4; // 4 added the filter, 3 the envelope, 2 the clips; older files simply lack them
+const VERSION = 5; // 5 added the LFO, 4 the filter, 3 the envelope, 2 the clips; older files simply lack them
 export const PROJECT_EXTENSION = "dawdaw";
 
-export const DEFAULT_PARAMS: SamplerParams = { start: 0, end: 1, loopStart: 0, loopEnd: 1, loop: false, tune: 0, gainDb: 0, beats: 0, attack: 0.002, decay: 0, sustain: 1, release: 0.08, filter: 0, cutoff: 1000, resonance: 0.2, filterAmount: 0, filterAttack: 0.002, filterDecay: 0.25, filterSustain: 0, filterRelease: 0.1 };
+export const DEFAULT_PARAMS: SamplerParams = { start: 0, end: 1, loopStart: 0, loopEnd: 1, loop: false, tune: 0, gainDb: 0, beats: 0, attack: 0.002, decay: 0, sustain: 1, release: 0.08, filter: 0, cutoff: 1000, resonance: 0.2, filterAmount: 0, filterAttack: 0.002, filterDecay: 0.25, filterSustain: 0, filterRelease: 0.1, lfoDest: 0, lfoShape: 0, lfoAmount: 0.5, lfoSync: false, lfoRate: 1, lfoDivision: 2, lfoPhase: 0 };
 
 /** A project with nothing in it: the state the app starts in. */
 export function emptyProject(): Project {
@@ -69,6 +69,13 @@ export function serialize(project: Project, folder: string): string {
       filterDecay: track.params.filterDecay,
       filterSustain: track.params.filterSustain,
       filterRelease: track.params.filterRelease,
+      lfoDest: track.params.lfoDest,
+      lfoShape: track.params.lfoShape,
+      lfoAmount: track.params.lfoAmount,
+      lfoSync: track.params.lfoSync,
+      lfoRate: track.params.lfoRate,
+      lfoDivision: track.params.lfoDivision,
+      lfoPhase: track.params.lfoPhase,
       volume: track.volumeDb,
       muted: track.muted,
       length: track.pattern.length,
@@ -160,6 +167,13 @@ function parseTrack(raw: Record<string, unknown>, folder: string): ProjectTrack 
       filterDecay: number(raw["filterDecay"], 0, 5, DEFAULT_PARAMS.filterDecay),
       filterSustain: number(raw["filterSustain"], 0, 1, DEFAULT_PARAMS.filterSustain),
       filterRelease: number(raw["filterRelease"], 0.005, 5, DEFAULT_PARAMS.filterRelease),
+      lfoDest: Math.round(number(raw["lfoDest"], 0, 3, DEFAULT_PARAMS.lfoDest)),
+      lfoShape: Math.round(number(raw["lfoShape"], 0, 5, DEFAULT_PARAMS.lfoShape)),
+      lfoAmount: number(raw["lfoAmount"], 0, 1, DEFAULT_PARAMS.lfoAmount),
+      lfoSync: raw["lfoSync"] === true,
+      lfoRate: number(raw["lfoRate"], 0.05, 20, DEFAULT_PARAMS.lfoRate),
+      lfoDivision: Math.round(number(raw["lfoDivision"], 0, 7, DEFAULT_PARAMS.lfoDivision)),
+      lfoPhase: number(raw["lfoPhase"], 0, 1, DEFAULT_PARAMS.lfoPhase),
     },
     volumeDb: number(raw["volume"], MIN_VOLUME_DB, MAX_VOLUME_DB, 0),
     muted: raw["muted"] === true,
