@@ -6,8 +6,15 @@ import {
   MAIN,
   markerRank,
   OVERVIEW,
+  PLOT,
+  FILTER_TYPE_BUTTONS,
+  plotCircle,
+  PLOT_DB_FLOOR,
+  plotDbY,
+  plotX,
   TAB_ROW,
   envelopeShape,
+  filterGainDb,
   filterShape,
   WAVE_W,
   WAVE_X,
@@ -135,6 +142,67 @@ function barsText(beats: number): string {
 }
 
 /** The line under the tab bar: the selected parameter in full. */
+/** A filled octagon, the nearest this screen gets to a circle: `r` pixels from the middle to the edge. */
+function drawDisc(fb: Framebuffer, cx: number, cy: number, r: number, shade: Shade): void {
+  const cut = Math.max(1, r >> 1);
+  for (let dy = -r; dy <= r; dy++) {
+    const inset = Math.max(0, cut - (r - Math.abs(dy)));
+    fb.rect(cx - r + inset, cy + dy, 2 * (r - inset) + 1, 1, shade);
+  }
+}
+
+/** The filter as Ableton draws it, over the main panel of the FLT tab: frequency across on a log scale, gain up in dB, the
+    curve of what the filter lets through and the ring at its cutoff. Low pass falls to the right, high pass to the left,
+    band pass is a peak. The four buttons above pick the type. */
+function drawFilterPlot(fb: Framebuffer, view: EditorView): void {
+  const { params } = view;
+  const { x: left, w, top, bottom } = PLOT;
+
+  // The grid: a line per decade (100, 1K, 10K) darker than the ones between; every 12 dB across, 0 dB darker.
+  for (const decade of [10, 100, 1000, 10000]) {
+    for (let m = 1; m < 10; m++) {
+      const hz = decade * m;
+      if (hz < 20 || hz > 20000) continue;
+      fb.dottedV(plotX(hz), top, bottom - top + 1, m === 1 ? SHADOW : GRID);
+    }
+  }
+  for (let db = -36; db <= 24; db += 12) fb.dottedH(left, plotDbY(db), w, db === 0 ? SHADOW : GRID);
+  fb.frame(left, top, w, bottom - top + 1, SHADOW);
+  for (const [hz, label] of [[20, "20"], [100, "100"], [1000, "1K"], [10000, "10K"]] as const) {
+    fb.text(Math.max(0, Math.round((plotX(hz) - (label.length * CELL_W) / 2) / CELL_W)), 19, label, SHADOW);
+  }
+  fb.text(1, Math.floor(plotDbY(0) / CELL_H) - 1, "0DB", SHADOW);
+
+  // The curve, a column at a time. Off, it is the flat line at 0 dB. All the light edges go first, then the dark line over
+  // them, or each piece would wipe out the end of the one before.
+  const on = params.filter !== 0;
+  const ys: number[] = [];
+  const visible: boolean[] = []; // where the curve is below the bottom of the plot it just leaves it, as in Ableton
+  for (let i = 0; i < w; i++) {
+    const db = on ? filterGainDb(params.filter, params.cutoff, params.resonance, 20 * 1000 ** (i / (w - 1))) : 0;
+    ys.push(plotDbY(db));
+    visible.push(db > PLOT_DB_FLOOR);
+  }
+  if (on) {
+    for (let i = 1; i < w; i++) if (visible[i - 1] && visible[i]) drawLine(fb, left + i - 1, ys[i - 1]!, left + i, ys[i]!, 4, PAPER);
+    for (let i = 1; i < w; i++) if (visible[i - 1] && visible[i]) drawLine(fb, left + i - 1, ys[i - 1]!, left + i, ys[i]!, 2, INK);
+  } else {
+    for (let i = 1; i < w; i++) if (i % 6 < 3) drawLine(fb, left + i - 1, ys[i - 1]!, left + i, ys[i]!, 2, SHADOW);
+  }
+
+  // The ring at the cutoff, thicker while the keyboard is on the cutoff or the resonance.
+  const circle = plotCircle(params);
+  const active = view.fltField === 1 || view.fltField === 2;
+  drawDisc(fb, circle.x, circle.y, active ? 6 : 5, INK);
+  drawDisc(fb, circle.x, circle.y, 3, PAPER);
+  if (!on) drawDisc(fb, circle.x, circle.y, 1, SHADOW);
+
+  for (const button of FILTER_TYPE_BUTTONS) {
+    const selected = button.type === params.filter;
+    fb.text(button.col, 2, button.label, selected ? PAPER : INK, selected ? INK : undefined);
+  }
+}
+
 /** The filter's cutoff over the overview, as a curve in the cutoff's own scale (see filterShape). On the FLT tab it is the
     solid one with its corners; from the other tabs it is only a dotted line, drawn while the filter is on. */
 function drawFilterCurve(fb: Framebuffer, view: EditorView, solid: boolean): void {
@@ -154,7 +222,7 @@ function drawFilterCurve(fb: Framebuffer, view: EditorView, solid: boolean): voi
     }
   }
   const selected = FILTER_FIELDS[view.fltField]!.point;
-  for (const point of [0, 1, 2, 4]) {
+  for (const point of [1, 2, 4]) {
     const { x, y } = points[point]!;
     fb.rect(x - 3, y - 3, 7, 7, INK);
     if (point !== selected) fb.rect(x - 1, y - 1, 3, 3, PAPER);
@@ -229,19 +297,23 @@ export function drawSampleEditor(fb: Framebuffer, view: EditorView): void {
     }
   }
 
-  // Rows 2-19: main waveform
+  // Rows 2-19: main waveform; on the FLT tab, the filter's plot instead
   const { y: waveY, h: waveH } = MAIN;
-  for (let col = 1; col < COLS - 8; col += 10) fb.dottedV(col * CELL_W, waveY + 1, waveH - 2, GRID);
-  if (sample) {
-    drawWave(fb, sample, waveY, waveH);
+  if (PARAM_TABS[view.tab]!.kind === "filter") {
+    drawFilterPlot(fb, view);
   } else {
-    fb.dottedH(WAVE_X, waveY + (waveH >> 1), WAVE_W, GRID);
-    centered(fb, 8, "NO SAMPLE LOADED");
-    centered(fb, 10, "PRESS O TO OPEN A FILE");
-  }
-  if (sample) {
-    drawMarkers(fb, view, waveY + 1, waveH - 2, true);
-    drawPlayheads(fb, playheads, waveY + 1, waveH - 2);
+    for (let col = 1; col < COLS - 8; col += 10) fb.dottedV(col * CELL_W, waveY + 1, waveH - 2, GRID);
+    if (sample) {
+      drawWave(fb, sample, waveY, waveH);
+    } else {
+      fb.dottedH(WAVE_X, waveY + (waveH >> 1), WAVE_W, GRID);
+      centered(fb, 8, "NO SAMPLE LOADED");
+      centered(fb, 10, "PRESS O TO OPEN A FILE");
+    }
+    if (sample) {
+      drawMarkers(fb, view, waveY + 1, waveH - 2, true);
+      drawPlayheads(fb, playheads, waveY + 1, waveH - 2);
+    }
   }
   fb.frame(0, waveY, SCREEN_W, waveH, INK);
 

@@ -25,8 +25,13 @@ export interface MouseControls {
   togglePlay(): void;
   /** Moves a position marker (tab 0..3 of PARAM_TABS) to a 0..1 point in the file. */
   setPosition(tab: number, fraction: number): void;
-  /** A handle of the envelope (0 attack peak, 1 end of decay, 2 end of release) was grabbed or dragged to a screen point. */
-  setEnvelope(handle: number, x: number, y: number): void;
+  /** A handle of the envelope (0 attack peak, 1 end of decay, 2 end of release) was grabbed or dragged to a screen point.
+      `filter` says it is the handle of the filter's curve (the FLT tab), not of the volume envelope. */
+  setEnvelope(handle: number, x: number, y: number, filter: boolean): void;
+  /** The circle of the filter plot was grabbed or dragged to a screen point: that is the cutoff and the resonance. */
+  setCutoff(x: number, y: number): void;
+  /** A type button of the filter was clicked: 0 off, 1 low pass, 2 high pass, 3 band pass. */
+  setFilterType(type: number): void;
 }
 
 /** Wires the mouse to the canvas. Returns a function that removes the listeners. */
@@ -46,7 +51,8 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
   // `pending` is set when two handles share a spot: the first movement of a few pixels decides which one was meant
   // (mostly sideways moves the first, mostly up or down the second).
   let draggingOther = false;
-  let draggingHandle: { handle: number; lastX: number; lastY: number; pending?: { other: number; fromX: number; fromY: number } } | null = null;
+  let draggingCutoff: { lastX: number; lastY: number } | null = null;
+  let draggingHandle: { handle: number; filter: boolean; lastX: number; lastY: number; pending?: { other: number; fromX: number; fromY: number } } | null = null;
 
   const drag = (x: number) => {
     if (!dragging) return;
@@ -64,8 +70,11 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
       const dy = y - pending.fromY;
       if (Math.max(Math.abs(dx), Math.abs(dy)) < 3) return;
       const vertical = Math.abs(dy) > Math.abs(dx);
-      // The handle with the lower number is the attack peak, which only moves sideways.
-      draggingHandle.handle = vertical ? Math.max(draggingHandle.handle, pending.other) : Math.min(draggingHandle.handle, pending.other);
+      // On the volume envelope the lower handle is the attack peak, which only moves sideways: a vertical move means the
+      // other one. On the filter's curve the peak also sets the amount, so it is the other way round: up or down is the peak
+      // (the amount), sideways is the end of the decay.
+      const higher = vertical !== draggingHandle.filter;
+      draggingHandle.handle = higher ? Math.max(draggingHandle.handle, pending.other) : Math.min(draggingHandle.handle, pending.other);
       draggingHandle.pending = undefined;
     }
     const px = Math.round(x);
@@ -73,7 +82,17 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
     if (px === draggingHandle.lastX && py === draggingHandle.lastY) return; // one command per pixel moved
     draggingHandle.lastX = px;
     draggingHandle.lastY = py;
-    controls.setEnvelope(draggingHandle.handle, px, py);
+    controls.setEnvelope(draggingHandle.handle, px, py, draggingHandle.filter);
+  };
+
+  const dragCutoff = (x: number, y: number) => {
+    if (!draggingCutoff) return;
+    const px = Math.round(x);
+    const py = Math.round(y);
+    if (px === draggingCutoff.lastX && py === draggingCutoff.lastY) return; // one command per pixel moved
+    draggingCutoff.lastX = px;
+    draggingCutoff.lastY = py;
+    controls.setCutoff(px, py);
   };
 
   const down = (event: PointerEvent) => {
@@ -95,8 +114,16 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
       case "transport":
         controls.togglePlay();
         break;
+      case "cutoff":
+        draggingCutoff = { lastX: Number.NaN, lastY: Number.NaN };
+        canvas.setPointerCapture(event.pointerId);
+        dragCutoff(x, y);
+        break;
+      case "filterType":
+        controls.setFilterType(hit.type);
+        break;
       case "envelope":
-        draggingHandle = { handle: hit.handle, lastX: Number.NaN, lastY: Number.NaN };
+        draggingHandle = { handle: hit.handle, filter: hit.filter === true, lastX: Number.NaN, lastY: Number.NaN };
         if (hit.other !== undefined) draggingHandle.pending = { other: hit.other, fromX: x, fromY: y };
         canvas.setPointerCapture(event.pointerId);
         if (!draggingHandle.pending) dragHandle(x, y);
@@ -130,13 +157,18 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
       dragHandle(x, y);
       return;
     }
+    if (draggingCutoff) {
+      dragCutoff(x, y);
+      return;
+    }
     const hit = hitTest(controls.view(), x, y);
-    canvas.style.cursor = hit?.kind === "marker" ? "ew-resize" : hit?.kind === "envelope" ? "move" : hit ? "pointer" : "default";
+    canvas.style.cursor = hit?.kind === "marker" ? "ew-resize" : hit?.kind === "envelope" || hit?.kind === "cutoff" ? "move" : hit ? "pointer" : "default";
   };
 
   const end = () => {
     dragging = null;
     draggingHandle = null;
+    draggingCutoff = null;
     if (draggingOther) controls.releaseOther();
     draggingOther = false;
   };

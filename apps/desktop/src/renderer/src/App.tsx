@@ -4,9 +4,9 @@ import { MAX_BARS, MAX_BPM, MAX_CLIPS, MAX_VOLUME_DB, MIN_BPM, MIN_VOLUME_DB, PA
 import { DEFAULT_GENERATOR, GENERATOR_FIELDS, nudge, nudgeSteps, randomCommand, type GeneratorSettings } from "./generator.ts";
 import { installKeyboard } from "./keyboard.ts";
 import { installMouse } from "./mouse.ts";
-import { DEFAULT_PARAMS, ENVELOPE_FIELDS, ENVELOPE_TAB, FILTER_FIELDS, PARAM_TABS, stepCommand, stepEnvelope, stepFilter } from "./parameters.ts";
+import { DEFAULT_PARAMS, ENVELOPE_FIELDS, ENVELOPE_TAB, FILTER_FIELDS, FILTER_TAB, PARAM_TABS, stepCommand, stepEnvelope, stepFilter } from "./parameters.ts";
 import { Framebuffer } from "./screen/gfx.ts";
-import { envelopeFromPointer } from "./screen/layout.ts";
+import { envelopeFromPointer, filterFromCircle, filterFromPointer } from "./screen/layout.ts";
 import { VISIBLE_BARS, barAtX, clipHitAt, drawArrangement, stepAt, timelineAt } from "./screen/arrangement.ts";
 import { drawHelp } from "./screen/help.ts";
 import { MASTER, STRIPS, dbAtY, drawMixer, mixerHit } from "./screen/mixer.ts";
@@ -596,13 +596,36 @@ export function App() {
         engine.send(`track ${track} ${stepCommand(PARAM_TABS.find((t) => t.kind === "switch")!, paramsOf[track]!, 1, false)}`);
       },
       togglePlay: toggleAll,
-      setEnvelope(handle, x, y) {
+      setEnvelope(handle, x, y, filter) {
         if (!samples[track]) return;
+        if (filter) {
+          selectTab(FILTER_TAB); // the keyboard carries on from the handle just grabbed: the amount, the decay or the release
+          fltField = [3, 5, 7][handle]!;
+          for (const { name, value } of filterFromPointer(current(), handle, x, y)) {
+            engine.send(`track ${track} set ${name} ${name === "cutoff" ? value.toFixed(1) : value.toFixed(3)}`); // the engine's allow-list wants one decimal for Hz
+          }
+          return;
+        }
         selectTab(ENVELOPE_TAB); // the keyboard carries on from the handle just grabbed
         envField = [0, 1, 3][handle]!;
         for (const { name, value } of envelopeFromPointer(current(), handle, x, y)) {
           engine.send(`track ${track} set ${name} ${value.toFixed(3)}`);
         }
+      },
+      setCutoff(x, y) {
+        if (!samples[track]) return;
+        selectTab(FILTER_TAB);
+        fltField = 1; // the keyboard carries on from the circle: the cutoff, and N goes on to the resonance
+        if (paramsOf[track]!.filter === 0) engine.send(`track ${track} set filter 1`); // grabbing the circle turns the filter on, as a low pass
+        const { cutoff, resonance } = filterFromCircle(x, y);
+        engine.send(`track ${track} set cutoff ${cutoff.toFixed(1)}`);
+        engine.send(`track ${track} set resonance ${resonance.toFixed(3)}`);
+      },
+      setFilterType(type) {
+        if (!samples[track]) return;
+        selectTab(FILTER_TAB);
+        fltField = 0;
+        engine.send(`track ${track} set filter ${type}`);
       },
       setPosition(index, fraction) {
         if (!samples[track]) return;

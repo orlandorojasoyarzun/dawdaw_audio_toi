@@ -193,6 +193,103 @@ export function filterShape(view: EditorView): FilterShape | null {
   };
 }
 
+// The filter as Ableton's Auto Filter draws it: how loud each frequency comes out, over the main panel. Frequency goes
+// across on a log scale (20 Hz to 20 kHz), gain up in dB. The circle sits at the cutoff; dragging it sideways moves the
+// cutoff and up or down the resonance, which is also how high the circle rides (the peak of a low or high pass).
+const PLOT_DB_TOP = 27;
+const PLOT_DB_BOTTOM = -48;
+/** Below this the curve is out of the plot and is not drawn. */
+export const PLOT_DB_FLOOR = PLOT_DB_BOTTOM + 1;
+/** The gain of a low or high pass at its cutoff is Q: -3 dB with no resonance, about +26 dB with all of it. */
+const RESONANCE_DB_MIN = -3.01;
+const RESONANCE_DB_SPAN = 28.9;
+
+/** Where the plot is, in pixels. The row above it holds the type buttons, the one below the frequency labels. */
+export const PLOT = { x: WAVE_X, w: WAVE_W, top: MAIN.y + CELL_H + 4, bottom: MAIN.y + MAIN.h - CELL_H - 2 };
+
+export function plotX(hz: number): number {
+  return Math.round(PLOT.x + (Math.log2(hz / 20) / FILTER_OCTAVES) * (PLOT.w - 1));
+}
+
+export function plotDbY(db: number): number {
+  const fraction = (PLOT_DB_TOP - db) / (PLOT_DB_TOP - PLOT_DB_BOTTOM);
+  return Math.round(PLOT.top + Math.min(1, Math.max(0, fraction)) * (PLOT.bottom - PLOT.top));
+}
+
+/** The frequency under a screen x, in Hz. */
+export function plotHz(x: number): number {
+  return 20 * 2 ** (Math.min(1, Math.max(0, (x - PLOT.x) / (PLOT.w - 1))) * FILTER_OCTAVES);
+}
+
+/** How much of a sine of `hz` the filter lets through, in dB: the same response the engine's filter has (a two-pole
+    state variable filter; `resonance` 0..1 as in the engine, Q 0.707 to about 20). Type 0 is off: flat. */
+export function filterGainDb(type: number, cutoff: number, resonance: number, hz: number): number {
+  if (type === 0) return 0;
+  const rate = 44100;
+  const fc = Math.min(Math.max(cutoff, 20), 0.45 * rate);
+  // The digital filter bends the frequency axis near the top: this is the same warping.
+  const w = Math.tan((Math.PI * Math.min(hz, 0.499 * rate)) / rate) / Math.tan((Math.PI * fc) / rate);
+  const k = 1 / (0.7071 * 28 ** Math.min(1, Math.max(0, resonance)));
+  const denominator = Math.hypot(1 - w * w, k * w);
+  const gain = type === 1 ? 1 / denominator : type === 2 ? (w * w) / denominator : (k * w) / denominator; // the band pass is unity at the cutoff
+  return 20 * Math.log10(Math.max(gain, 1e-6));
+}
+
+/** The circle that is dragged to set the cutoff and the resonance. */
+export function plotCircle(params: SamplerParams): { x: number; y: number } {
+  return { x: plotX(params.cutoff), y: plotDbY(RESONANCE_DB_MIN + params.resonance * RESONANCE_DB_SPAN) };
+}
+
+/** The cutoff and resonance a pointer at a screen position stands for. */
+export function filterFromCircle(x: number, y: number): { cutoff: number; resonance: number } {
+  const fraction = (y - PLOT.top) / (PLOT.bottom - PLOT.top);
+  const db = PLOT_DB_TOP - Math.min(1, Math.max(0, fraction)) * (PLOT_DB_TOP - PLOT_DB_BOTTOM);
+  return {
+    cutoff: Math.min(20000, Math.max(20, plotHz(x))),
+    resonance: Math.round(Math.min(1, Math.max(0, (db - RESONANCE_DB_MIN) / RESONANCE_DB_SPAN)) * 1000) / 1000,
+  };
+}
+
+/** The four type buttons above the plot: where each is, in text cells, with the brackets. */
+export const FILTER_TYPE_BUTTONS = [
+  { type: 0, label: "[OFF]", col: 1 },
+  { type: 1, label: "[LP]", col: 7 },
+  { type: 2, label: "[HP]", col: 12 },
+  { type: 3, label: "[BP]", col: 17 },
+] as const;
+const TYPE_BUTTON_ROW = 2;
+
+/** The filter values a drag of one handle sets, from the pointer position (in screen pixels). Handle 0 is the attack peak (its
+    time is the attack, its height the amount of octaves), 1 the end of the decay (decay, and the sustain as a share of the
+    amount), 2 the end of the release (release, and its height is the cutoff the curve returns to). */
+export function filterFromPointer(view: EditorView, handle: number, x: number, y: number): { name: string; value: number }[] {
+  const shape = filterShape(view);
+  if (!shape) return [];
+  const p = view.params;
+  const seconds = (px: number) => (px - shape.x0) / shape.perSecond;
+  const round = (value: number) => Math.round(value * 1000) / 1000;
+  // The cutoff under a screen height, as log2 of Hz: the inverse of cutoffY.
+  const log2Hz = Math.log2(20) + Math.min(1, Math.max(0, (shape.bottom - y) / (shape.bottom - shape.top))) * FILTER_OCTAVES;
+  switch (handle) {
+    case 0:
+      return [
+        { name: "filterAttack", value: Math.max(0.001, round(seconds(x))) },
+        { name: "filterAmount", value: Math.min(8, Math.max(-8, round(log2Hz - Math.log2(p.cutoff)))) },
+      ];
+    case 1: {
+      const out = [{ name: "filterDecay", value: Math.max(0, round(seconds(x) - p.filterAttack)) }];
+      // The sustain is a share of the amount, so with no amount there is nothing to say about it.
+      if (Math.abs(p.filterAmount) >= 0.1) out.push({ name: "filterSustain", value: Math.min(1, Math.max(0, round((log2Hz - Math.log2(p.cutoff)) / p.filterAmount))) });
+      return out;
+    }
+    default:
+      return [
+        { name: "filterRelease", value: Math.max(0.005, round(seconds(x) - shape.offTime)) },
+        { name: "cutoff", value: Math.min(20000, Math.max(20, 2 ** log2Hz)) },
+      ];
+  }
+}
+
 /** The envelope values a drag of one handle sets, from the pointer position (in screen pixels).
     Handle 0 is the attack peak, 1 the end of the decay (its height is the sustain), 2 the end of the release. */
 export function envelopeFromPointer(view: EditorView, handle: number, x: number, y: number): { name: string; value: number }[] {
@@ -215,7 +312,10 @@ export function envelopeFromPointer(view: EditorView, handle: number, x: number,
 
 export type Hit =
   /** `other` is a second handle sitting on the same spot (attack and decay overlap while the decay is 0). */
-  | { kind: "envelope"; handle: number; other?: number }
+  | { kind: "envelope"; handle: number; other?: number; filter?: boolean }
+  /** The filter plot (FLT tab): the circle, or anywhere in it, drags the cutoff and the resonance. */
+  | { kind: "cutoff" }
+  | { kind: "filterType"; type: number }
   | { kind: "tab"; tab: number }
   | { kind: "marker"; tab: number }
   | { kind: "transport" };
@@ -242,8 +342,18 @@ export function hitTest(view: EditorView, x: number, y: number): Hit | null {
   const inPanel = (p: { y: number; h: number }) => y >= p.y && y < p.y + p.h;
   if (!view.sample || !(inPanel(MAIN) || inPanel(OVERVIEW))) return null;
 
-  // The envelope's handles come first: they sit in the overview, on top of its markers.
-  const shape = inPanel(OVERVIEW) && view.tab !== FILTER_TAB ? envelopeShape(view) : null; // the filter's curve has its own handles
+  const filter = view.tab === FILTER_TAB;
+  // On the FLT tab the main panel is the filter plot: the type buttons and the plot itself, with no markers.
+  if (filter && inPanel(MAIN)) {
+    if (row === TYPE_BUTTON_ROW) {
+      const button = FILTER_TYPE_BUTTONS.find((b) => col >= b.col && col < b.col + b.label.length);
+      return button ? { kind: "filterType", type: button.type } : null;
+    }
+    return y >= PLOT.top - 3 && y <= PLOT.bottom + 3 ? { kind: "cutoff" } : null;
+  }
+
+  // The envelope's handles come first: they sit in the overview, on top of its markers. On the FLT tab they are the filter's.
+  const shape = inPanel(OVERVIEW) ? (filter ? filterShape(view) : envelopeShape(view)) : null;
   if (shape) {
     let nearest: { handle: number; distance: number } | null = null;
     for (const [handle, point] of [1, 2, 4].entries()) {
@@ -253,7 +363,8 @@ export function hitTest(view: EditorView, x: number, y: number): Hit | null {
     if (nearest) {
       const spot = shape.points[[1, 2, 4][nearest.handle]!]!;
       const other = [1, 2, 4].findIndex((point, handle) => handle !== nearest.handle && Math.abs(shape.points[point]!.x - spot.x) <= 2 && Math.abs(shape.points[point]!.y - spot.y) <= 2);
-      return other >= 0 ? { kind: "envelope", handle: nearest.handle, other } : { kind: "envelope", handle: nearest.handle };
+      const hit = other >= 0 ? { kind: "envelope" as const, handle: nearest.handle, other } : { kind: "envelope" as const, handle: nearest.handle };
+      return filter ? { ...hit, filter } : hit;
     }
   }
 

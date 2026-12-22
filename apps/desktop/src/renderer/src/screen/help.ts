@@ -98,6 +98,8 @@ function mouseColumns(): readonly (readonly Section[])[] {
           ["CLICK", "BUTTON / PLAY"],
           ["DRAG", "S, E, L MARKERS"],
           ["DRAG", "ENV POINTS (ENV)"],
+          ["DRAG", "FILTER RING / CURVE"],
+          ["CLICK", "FILTER TYPE (FLT)"],
         ],
       ],
       [

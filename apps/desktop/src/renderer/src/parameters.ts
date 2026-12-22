@@ -73,7 +73,7 @@ export const FILTER_TYPES = ["OFF", "LP", "HP", "BP"] as const;
     what the readout shows; `point` is the corner of the filter curve the value moves (-1: none), see filterShape. */
 export const FILTER_FIELDS = [
   { label: "TYPE", engineName: "filter", point: -1, text: (p: SamplerParams) => FILTER_TYPES[p.filter] ?? "OFF" },
-  { label: "CUT", engineName: "cutoff", point: 0, text: (p: SamplerParams) => (p.cutoff >= 1000 ? `${(p.cutoff / 1000).toFixed(2)}KHZ` : `${Math.round(p.cutoff)}HZ`) },
+  { label: "CUT", engineName: "cutoff", point: 4, text: (p: SamplerParams) => (p.cutoff >= 1000 ? `${(p.cutoff / 1000).toFixed(2)}KHZ` : `${Math.round(p.cutoff)}HZ`) },
   { label: "RES", engineName: "resonance", point: -1, text: (p: SamplerParams) => `${Math.round(p.resonance * 100)}%` },
   { label: "AMT", engineName: "filterAmount", point: 1, text: (p: SamplerParams) => `${p.filterAmount >= 0 ? "+" : ""}${p.filterAmount.toFixed(1)}OCT` },
   { label: "A", engineName: "filterAttack", point: 1, text: (p: SamplerParams) => p.filterAttack.toFixed(3) },
