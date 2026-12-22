@@ -55,7 +55,7 @@ function keyboardColumns(mod: string): readonly (readonly Section[])[] {
           ["LEFT/RIGHT", "SELECT BUTTON"],
           ["UP/DOWN", "CHANGE VALUE"],
           ["SHIFT+UP/DN", "BIG STEP"],
-          ["N", "ENV: PICK VALUE"],
+          ["N", "ENV/FLT: PICK VALUE"],
         ],
       ],
       [

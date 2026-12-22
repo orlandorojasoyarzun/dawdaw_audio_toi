@@ -1,5 +1,5 @@
 import type { LoadedSample } from "../../../shared/sample.ts";
-import { ENVELOPE_FIELDS, ENVELOPE_TAB, PARAM_TABS } from "../parameters.ts";
+import { ENVELOPE_FIELDS, ENVELOPE_TAB, FILTER_FIELDS, FILTER_TAB, PARAM_TABS } from "../parameters.ts";
 import type { Framebuffer } from "./gfx.ts";
 import {
   type EditorView,
@@ -8,6 +8,7 @@ import {
   OVERVIEW,
   TAB_ROW,
   envelopeShape,
+  filterShape,
   WAVE_W,
   WAVE_X,
   markerX,
@@ -45,11 +46,12 @@ function drawWave(fb: Framebuffer, sample: LoadedSample, y: number, h: number, s
   }
 }
 
-/** A straight line `thick` pixels wide, drawn pixel by pixel (the screen has no line primitive). */
-function drawLine(fb: Framebuffer, x0: number, y0: number, x1: number, y1: number, thick: number, shade: Shade): void {
+/** A straight line `thick` pixels wide, drawn pixel by pixel (the screen has no line primitive). `dotted` leaves gaps. */
+function drawLine(fb: Framebuffer, x0: number, y0: number, x1: number, y1: number, thick: number, shade: Shade, dotted = false): void {
   const steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
   const offset = thick >> 1;
   for (let i = 0; i <= steps; i++) {
+    if (dotted && Math.floor(i / 3) % 2 === 1) continue;
     const x = Math.round(x0 + ((x1 - x0) * i) / steps);
     const y = Math.round(y0 + ((y1 - y0) * i) / steps);
     fb.rect(x - offset, y - offset, thick, thick, shade);
@@ -58,10 +60,16 @@ function drawLine(fb: Framebuffer, x0: number, y0: number, x1: number, y1: numbe
 
 /** The volume envelope of a note over the overview: a dark line with a light edge so it reads over the waveform.
     The three corners that can be dragged get a square; the one the ENV button moves is solid. */
-function drawEnvelope(fb: Framebuffer, view: EditorView): void {
+function drawEnvelope(fb: Framebuffer, view: EditorView, solid = true): void {
   const shape = envelopeShape(view);
   if (!shape) return;
   const { points } = shape;
+
+  if (!solid) {
+    // Seen from the other tab: a thin dotted line, no handles.
+    for (let i = 0; i + 1 < points.length; i++) drawLine(fb, points[i]!.x, points[i]!.y, points[i + 1]!.x, points[i + 1]!.y, 1, INK, true);
+    return;
+  }
 
   // Where the note is let go: a dotted line, because the real moment depends on the step.
   fb.dottedV(points[3]!.x, shape.top, shape.bottom - shape.top, SHADOW);
@@ -127,6 +135,43 @@ function barsText(beats: number): string {
 }
 
 /** The line under the tab bar: the selected parameter in full. */
+/** The filter's cutoff over the overview, as a curve in the cutoff's own scale (see filterShape). On the FLT tab it is the
+    solid one with its corners; from the other tabs it is only a dotted line, drawn while the filter is on. */
+function drawFilterCurve(fb: Framebuffer, view: EditorView, solid: boolean): void {
+  const shape = filterShape(view);
+  if (!shape) return;
+  const { points } = shape;
+
+  if (!solid) {
+    for (let i = 0; i + 1 < points.length; i++) drawLine(fb, points[i]!.x, points[i]!.y, points[i + 1]!.x, points[i + 1]!.y, 1, INK, true);
+    return;
+  }
+
+  fb.dottedV(points[3]!.x, shape.top, shape.bottom - shape.top, SHADOW);
+  for (const thick of [4, 2] as const) {
+    for (let i = 0; i + 1 < points.length; i++) {
+      drawLine(fb, points[i]!.x, points[i]!.y, points[i + 1]!.x, points[i + 1]!.y, thick, thick === 4 ? PAPER : INK);
+    }
+  }
+  const selected = FILTER_FIELDS[view.fltField]!.point;
+  for (const point of [0, 1, 2, 4]) {
+    const { x, y } = points[point]!;
+    fb.rect(x - 3, y - 3, 7, 7, INK);
+    if (point !== selected) fb.rect(x - 1, y - 1, 3, 3, PAPER);
+  }
+}
+
+/** The eight filter values in a row, the one UP/DN moves inverted: the filter itself, then its own envelope. */
+function drawFilterReadout(fb: Framebuffer, view: EditorView): void {
+  let col = 1;
+  for (const [i, field] of FILTER_FIELDS.entries()) {
+    const text = `${field.label}:${field.text(view.params)}`;
+    const selected = i === view.fltField;
+    fb.text(col, 21, text, selected ? PAPER : INK, selected ? INK : undefined);
+    col += text.length + (i === 3 ? 3 : 2); // a wider gap between the filter and its envelope
+  }
+}
+
 function readout(view: EditorView): string {
   const tab = PARAM_TABS[view.tab]!;
   const value = tab.read(view.params);
@@ -146,7 +191,8 @@ function readout(view: EditorView): string {
     case "switch":
       return `${tab.label} = ${value ? "ON" : "OFF"}`;
     case "envelope":
-      return ""; // drawn field by field: see drawEnvelopeReadout
+    case "filter":
+      return ""; // drawn field by field: see drawEnvelopeReadout and drawFilterReadout
   }
 }
 
@@ -207,10 +253,13 @@ export function drawSampleEditor(fb: Framebuffer, view: EditorView): void {
   }
 
   // Row 21: readout and key hints
-  if (PARAM_TABS[view.tab]!.kind === "envelope") drawEnvelopeReadout(fb, view);
+  const kind = PARAM_TABS[view.tab]!.kind;
+  if (kind === "envelope") drawEnvelopeReadout(fb, view);
+  else if (kind === "filter") drawFilterReadout(fb, view);
   else fb.text(1, 21, readout(view), INK);
-  const hint = PARAM_TABS[view.tab]!.kind === "envelope" ? "N:VALUE UP/DN:ADJ" : "SPC:PLAY O:OPEN <>:SEL UP/DN:ADJ";
-  fb.text(COLS - hint.length - 1, 21, hint, INK);
+  // The filter's row is full: its hint is in the help (N picks a value, UP/DN moves it).
+  const hint = kind === "envelope" ? "N:VALUE UP/DN:ADJ" : "SPC:PLAY O:OPEN <>:SEL UP/DN:ADJ";
+  if (kind !== "filter") fb.text(COLS - hint.length - 1, 21, hint, INK);
 
   // Rows 22-28: whole-sample overview
   const { y: ovY, h: ovH } = OVERVIEW;
@@ -218,7 +267,14 @@ export function drawSampleEditor(fb: Framebuffer, view: EditorView): void {
     drawWave(fb, sample, ovY, ovH, SHADOW); // dimmer than the main one, so the envelope stands out over it
     drawMarkers(fb, view, ovY + 1, ovH - 2, false);
     drawPlayheads(fb, playheads, ovY + 1, ovH - 2);
-    drawEnvelope(fb, view);
+    // On the FLT tab the filter's curve is the solid one and the volume envelope the dotted; on the others, the other way round.
+    if (PARAM_TABS[view.tab]!.kind === "filter") {
+      drawEnvelope(fb, view, false);
+      drawFilterCurve(fb, view, true);
+    } else {
+      drawEnvelope(fb, view);
+      if (params.filter !== 0) drawFilterCurve(fb, view, false);
+    }
   }
   fb.frame(0, ovY, SCREEN_W, ovH, INK);
 

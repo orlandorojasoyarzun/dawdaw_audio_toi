@@ -1,7 +1,7 @@
 // Where things are on the editor screen. Drawing and mouse hit-testing both read this, so a
 // button or marker is clickable exactly where it is drawn. Pure data and functions, no DOM.
 import type { LoadedSample, SamplerParams, Transport } from "../../../shared/sample.ts";
-import { DEFAULT_PARAMS, effectiveLoop, PARAM_TABS, type ParamTab } from "../parameters.ts";
+import { DEFAULT_PARAMS, effectiveLoop, FILTER_TAB, PARAM_TABS, type ParamTab } from "../parameters.ts";
 import { STATUS_ROW, TRANSPORT_COL, TRANSPORT_WIDTH } from "./status.ts";
 import { CELL_H, CELL_W, SCREEN_W } from "./theme.ts";
 
@@ -17,6 +17,8 @@ export interface EditorView {
   transport: Transport;
   /** Index into ENVELOPE_FIELDS of the envelope value the ENV button moves. */
   envField: number;
+  /** Index into FILTER_FIELDS of the filter value the FLT button moves. */
+  fltField: number;
 }
 
 // The waveform is drawn one pixel column per step, inside a one-cell margin on each side.
@@ -74,6 +76,7 @@ export function tabLabel(tab: ParamTab, params: SamplerParams): string {
   if (tab.kind === "switch") return `LOOP:${params.loop ? "ON" : "--"}`;
   // Padded to a fixed width, like the loop button, so the buttons never move.
   if (tab.kind === "envelope") return "ENV";
+  if (tab.kind === "filter") return "FLT";
   if (tab.kind === "beats") return `BEATS:${(params.beats > 0 ? String(params.beats) : "--").padStart(4)}`;
   return tab.label;
 }
@@ -142,6 +145,54 @@ export function envelopeShape(view: EditorView): EnvelopeShape | null {
   };
 }
 
+// The filter's own envelope is drawn over the same panel and time axis, but its height is the cutoff: a log scale from
+// 20 Hz to 20 kHz (a pixel is a fraction of an octave, as the ear hears pitch). It starts at the cutoff, rises or falls by
+// `filterAmount` octaves while its attack lasts, settles at `filterSustain` of that, and returns to the cutoff on release.
+const FILTER_OCTAVES = Math.log2(20000 / 20);
+
+export interface FilterShape {
+  /** The corners, in pixels: the cutoff at the start, the attack peak, the end of the decay, note off, the end of the release. */
+  points: { x: number; y: number }[];
+  top: number;
+  bottom: number;
+  x0: number;
+  perSecond: number;
+  offTime: number;
+}
+
+/** The height of a cutoff in Hz, in pixels. */
+function cutoffY(hz: number, top: number, bottom: number): number {
+  const fraction = Math.min(1, Math.max(0, Math.log2(Math.max(20, hz) / 20) / FILTER_OCTAVES));
+  return Math.round(bottom - fraction * (bottom - top));
+}
+
+export function filterShape(view: EditorView): FilterShape | null {
+  if (!view.sample) return null;
+  const p = view.params;
+  const top = OVERVIEW.y + ENV_MARGIN;
+  const bottom = OVERVIEW.y + OVERVIEW.h - ENV_MARGIN;
+  const x0 = markerX(p.start);
+  const perSecond = (WAVE_W - 1) / view.sample.seconds;
+  const offTime = Math.max(p.filterAttack + p.filterDecay, 0.5 * (p.end - p.start) * view.sample.seconds);
+  const at = (seconds: number) => Math.min(WAVE_X + WAVE_W - 1, Math.round(x0 + seconds * perSecond));
+  const y = (octaves: number) => cutoffY(p.cutoff * 2 ** octaves, top, bottom);
+  const held = y(p.filterAmount * p.filterSustain);
+  return {
+    points: [
+      { x: x0, y: y(0) },
+      { x: at(p.filterAttack), y: y(p.filterAmount) },
+      { x: at(p.filterAttack + p.filterDecay), y: held },
+      { x: at(offTime), y: held },
+      { x: at(offTime + p.filterRelease), y: y(0) },
+    ],
+    top,
+    bottom,
+    x0,
+    perSecond,
+    offTime,
+  };
+}
+
 /** The envelope values a drag of one handle sets, from the pointer position (in screen pixels).
     Handle 0 is the attack peak, 1 the end of the decay (its height is the sustain), 2 the end of the release. */
 export function envelopeFromPointer(view: EditorView, handle: number, x: number, y: number): { name: string; value: number }[] {
@@ -192,7 +243,7 @@ export function hitTest(view: EditorView, x: number, y: number): Hit | null {
   if (!view.sample || !(inPanel(MAIN) || inPanel(OVERVIEW))) return null;
 
   // The envelope's handles come first: they sit in the overview, on top of its markers.
-  const shape = inPanel(OVERVIEW) ? envelopeShape(view) : null;
+  const shape = inPanel(OVERVIEW) && view.tab !== FILTER_TAB ? envelopeShape(view) : null; // the filter's curve has its own handles
   if (shape) {
     let nearest: { handle: number; distance: number } | null = null;
     for (const [handle, point] of [1, 2, 4].entries()) {

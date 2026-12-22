@@ -4,7 +4,7 @@ import { MAX_BARS, MAX_BPM, MAX_CLIPS, MAX_VOLUME_DB, MIN_BPM, MIN_VOLUME_DB, PA
 import { DEFAULT_GENERATOR, GENERATOR_FIELDS, nudge, nudgeSteps, randomCommand, type GeneratorSettings } from "./generator.ts";
 import { installKeyboard } from "./keyboard.ts";
 import { installMouse } from "./mouse.ts";
-import { DEFAULT_PARAMS, ENVELOPE_FIELDS, ENVELOPE_TAB, PARAM_TABS, stepCommand, stepEnvelope } from "./parameters.ts";
+import { DEFAULT_PARAMS, ENVELOPE_FIELDS, ENVELOPE_TAB, FILTER_FIELDS, PARAM_TABS, stepCommand, stepEnvelope, stepFilter } from "./parameters.ts";
 import { Framebuffer } from "./screen/gfx.ts";
 import { envelopeFromPointer } from "./screen/layout.ts";
 import { VISIBLE_BARS, barAtX, clipHitAt, drawArrangement, stepAt, timelineAt } from "./screen/arrangement.ts";
@@ -49,6 +49,7 @@ export function App() {
     let generatorField = 0; // index into GENERATOR_FIELDS
     let tab = 0;
     let envField = 0; // which envelope value the ENV button moves: index into ENVELOPE_FIELDS
+    let fltField = 0; // and which filter value the FLT button moves: index into FILTER_FIELDS
     let track = 0; // the selected track, 0-based
     let view: "sample" | "arrangement" | "mixer" = "sample";
     // The faders as the engine last reported them, and the strip the mixer keys act on (the last one is the master).
@@ -104,6 +105,7 @@ export function App() {
       tab,
       transport,
       envField,
+      fltField,
     });
 
     const fb = new Framebuffer();
@@ -404,6 +406,11 @@ export function App() {
           redraw();
           return;
         }
+        if (view === "sample" && PARAM_TABS[tab]!.kind === "filter") {
+          fltField = (fltField + 1) % FILTER_FIELDS.length;
+          redraw();
+          return;
+        }
         if (view !== "arrangement") return;
         // On the timeline , and . resize the clip, so the settings menu takes the keys over: N moves to the steps of
         // the clip under the cursor (Esc comes back), where , and . change the setting that N picked.
@@ -461,6 +468,10 @@ export function App() {
         if (!samples[track]) return;
         if (PARAM_TABS[tab]!.kind === "envelope") {
           engine.send(`track ${track} ${stepEnvelope(envField, paramsOf[track]!, direction, coarse)}`);
+          return;
+        }
+        if (PARAM_TABS[tab]!.kind === "filter") {
+          engine.send(`track ${track} ${stepFilter(fltField, paramsOf[track]!, direction, coarse)}`);
           return;
         }
         engine.send(`track ${track} ${stepCommand(PARAM_TABS[tab]!, paramsOf[track]!, direction, coarse)}`);

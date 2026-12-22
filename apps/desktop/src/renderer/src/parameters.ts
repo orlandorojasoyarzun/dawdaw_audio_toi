@@ -1,6 +1,6 @@
 import type { SamplerParams } from "../../shared/sample.ts";
 
-export type ParamKind = "position" | "semitones" | "decibels" | "switch" | "beats" | "envelope";
+export type ParamKind = "position" | "semitones" | "decibels" | "switch" | "beats" | "envelope" | "filter";
 
 /** One button of the parameter bar: which engine parameter it drives and how far a key press moves it. */
 export interface ParamTab {
@@ -28,8 +28,8 @@ export function effectiveLoop(p: SamplerParams): { from: number; to: number } {
 // The order here is the order on screen, and the order the selection walks through.
 export const PARAM_TABS: readonly ParamTab[] = [
   { label: "START", engineName: "start", kind: "position", fine: 0.001, coarse: 0.01, read: (p) => p.start },
-  { label: "LOOP-S", engineName: "loopStart", kind: "position", fine: 0.001, coarse: 0.01, read: (p) => effectiveLoop(p).from },
-  { label: "LOOP-E", engineName: "loopEnd", kind: "position", fine: 0.001, coarse: 0.01, read: (p) => effectiveLoop(p).to },
+  { label: "LP-S", engineName: "loopStart", kind: "position", fine: 0.001, coarse: 0.01, read: (p) => effectiveLoop(p).from },
+  { label: "LP-E", engineName: "loopEnd", kind: "position", fine: 0.001, coarse: 0.01, read: (p) => effectiveLoop(p).to },
   { label: "END", engineName: "end", kind: "position", fine: 0.001, coarse: 0.01, read: (p) => p.end },
   { label: "TUNE", engineName: "tune", kind: "semitones", fine: 0.1, coarse: 1, read: (p) => p.tune },
   { label: "GAIN", engineName: "gain", kind: "decibels", fine: 0.5, coarse: 3, read: (p) => p.gainDb },
@@ -38,10 +38,15 @@ export const PARAM_TABS: readonly ParamTab[] = [
   { label: "BEATS", engineName: "beats", kind: "beats", fine: 1, coarse: 1, read: (p) => p.beats },
   // One button for the four envelope values: N picks which one UP/DN moves (see ENVELOPE_FIELDS).
   { label: "ENV", engineName: "", kind: "envelope", fine: 0, coarse: 0, read: () => 0 },
+  // The same for the filter: eight values, picked with N (see FILTER_FIELDS).
+  { label: "FLT", engineName: "", kind: "filter", fine: 0, coarse: 0, read: () => 0 },
 ];
 
 /** The index of the ENV button in PARAM_TABS. */
 export const ENVELOPE_TAB = PARAM_TABS.findIndex((tab) => tab.kind === "envelope");
+
+/** The index of the FLT button in PARAM_TABS. */
+export const FILTER_TAB = PARAM_TABS.findIndex((tab) => tab.kind === "filter");
 
 /** The four values of the volume envelope. Times move by a ratio (a millisecond and a few seconds both matter). */
 export const ENVELOPE_FIELDS = [
@@ -60,6 +65,45 @@ export function stepEnvelope(field: number, params: SamplerParams, direction: 1 
   else if (direction === 1) next = Math.max(value * (coarse ? 1.5 : 1.1), value + 0.001);
   else next = Math.min(value / (coarse ? 1.5 : 1.1), value - 0.001);
   return `set ${f.engineName} ${Math.max(0, next).toFixed(3)}`;
+}
+
+export const FILTER_TYPES = ["OFF", "LP", "HP", "BP"] as const;
+
+/** The eight values of the filter, in the order N walks through them: the filter itself, then its own envelope. `text` is
+    what the readout shows; `point` is the corner of the filter curve the value moves (-1: none), see filterShape. */
+export const FILTER_FIELDS = [
+  { label: "TYPE", engineName: "filter", point: -1, text: (p: SamplerParams) => FILTER_TYPES[p.filter] ?? "OFF" },
+  { label: "CUT", engineName: "cutoff", point: 0, text: (p: SamplerParams) => (p.cutoff >= 1000 ? `${(p.cutoff / 1000).toFixed(2)}KHZ` : `${Math.round(p.cutoff)}HZ`) },
+  { label: "RES", engineName: "resonance", point: -1, text: (p: SamplerParams) => `${Math.round(p.resonance * 100)}%` },
+  { label: "AMT", engineName: "filterAmount", point: 1, text: (p: SamplerParams) => `${p.filterAmount >= 0 ? "+" : ""}${p.filterAmount.toFixed(1)}OCT` },
+  { label: "A", engineName: "filterAttack", point: 1, text: (p: SamplerParams) => p.filterAttack.toFixed(3) },
+  { label: "D", engineName: "filterDecay", point: 2, text: (p: SamplerParams) => p.filterDecay.toFixed(3) },
+  { label: "S", engineName: "filterSustain", point: 2, text: (p: SamplerParams) => `${Math.round(p.filterSustain * 100)}%` },
+  { label: "R", engineName: "filterRelease", point: 4, text: (p: SamplerParams) => p.filterRelease.toFixed(3) },
+] as const;
+
+/** The command that moves one filter value a step; the engine clamps it. The type walks round the four; the cutoff moves
+    by semitones (a whole octave with Shift), the amount by tenths of an octave; times by a ratio, as in the envelope. */
+export function stepFilter(field: number, params: SamplerParams, direction: 1 | -1, coarse: boolean): string {
+  const name = FILTER_FIELDS[field]!.engineName;
+  const clean = (value: number, decimals: number) => (Math.round(value * 10 ** decimals) / 10 ** decimals).toFixed(decimals);
+  switch (name) {
+    case "filter":
+      return `set filter ${(params.filter + direction + 4) % 4}`;
+    case "cutoff":
+      return `set cutoff ${Math.min(20000, Math.max(20, params.cutoff * 2 ** (direction * (coarse ? 1 : 1 / 12)))).toFixed(1)}`;
+    case "resonance":
+      return `set resonance ${clean(Math.min(1, Math.max(0, params.resonance + direction * (coarse ? 0.1 : 0.01))), 3)}`;
+    case "filterAmount":
+      return `set filterAmount ${clean(Math.min(8, Math.max(-8, params.filterAmount + direction * (coarse ? 1 : 0.1))), 3)}`;
+    case "filterSustain":
+      return `set filterSustain ${clean(Math.min(1, Math.max(0, params.filterSustain + direction * (coarse ? 0.1 : 0.01))), 3)}`;
+    default: {
+      const value = name === "filterAttack" ? params.filterAttack : name === "filterDecay" ? params.filterDecay : params.filterRelease;
+      const next = direction === 1 ? Math.max(value * (coarse ? 1.5 : 1.1), value + 0.001) : Math.min(value / (coarse ? 1.5 : 1.1), value - 0.001);
+      return `set ${name} ${clean(Math.max(0, next), 3)}`;
+    }
+  }
 }
 
 export const DEFAULT_PARAMS: SamplerParams = {
@@ -85,7 +129,7 @@ export const DEFAULT_PARAMS: SamplerParams = {
   filterRelease: 0.1,
 };
 
-const DECIMALS: Record<ParamKind, number> = { position: 4, semitones: 2, decibels: 1, switch: 0, beats: 2, envelope: 3 };
+const DECIMALS: Record<ParamKind, number> = { position: 4, semitones: 2, decibels: 1, switch: 0, beats: 2, envelope: 3, filter: 3 };
 
 /** Shift on the BEATS button: the next power of two above or below, so a loop goes 4, 8, 16, 32.
     Going down from 1 switches the feature off (0). */
@@ -103,7 +147,7 @@ export function stepBeats(beats: number, direction: 1 | -1): number {
 /** The command that moves `tab` one step from where it is now. The engine clamps it to the valid range. */
 export function stepCommand(tab: ParamTab, params: SamplerParams, direction: 1 | -1, coarse: boolean): string {
   if (tab.kind === "switch") return `set ${tab.engineName} ${tab.read(params) ? 0 : 1}`;
-  if (tab.kind === "envelope") return ""; // moved with stepEnvelope, which knows which value
+  if (tab.kind === "envelope" || tab.kind === "filter") return ""; // moved with stepEnvelope or stepFilter, which know which value
 
   if (tab.kind === "beats" && coarse) return `set ${tab.engineName} ${stepBeats(tab.read(params), direction).toFixed(2)}`;
 
