@@ -32,6 +32,12 @@ export interface MouseControls {
   setCutoff(x: number, y: number): void;
   /** A type button of the filter was clicked: 0 off, 1 low pass, 2 high pass, 3 band pass. */
   setFilterType(type: number): void;
+  /** A button of the LFO tab was clicked: the engine's name for the value, and the value. */
+  setLfo(name: string, value: number): void;
+  /** The LFO's wave was grabbed (`begin`) or dragged: up and down sets the amount, sideways slides the phase. */
+  dragLfoWave(x: number, y: number, begin: boolean): void;
+  /** The LFO's rate slider was grabbed or dragged to a screen x. */
+  setLfoRate(x: number): void;
 }
 
 /** Wires the mouse to the canvas. Returns a function that removes the listeners. */
@@ -52,6 +58,7 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
   // (mostly sideways moves the first, mostly up or down the second).
   let draggingOther = false;
   let draggingCutoff: { lastX: number; lastY: number } | null = null;
+  let draggingLfo: { what: "wave" | "rate"; lastX: number; lastY: number } | null = null;
   let draggingHandle: { handle: number; filter: boolean; lastX: number; lastY: number; pending?: { other: number; fromX: number; fromY: number } } | null = null;
 
   const drag = (x: number) => {
@@ -95,6 +102,17 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
     controls.setCutoff(px, py);
   };
 
+  const dragLfo = (x: number, y: number, begin = false) => {
+    if (!draggingLfo) return;
+    const px = Math.round(x);
+    const py = Math.round(y);
+    if (!begin && px === draggingLfo.lastX && py === draggingLfo.lastY) return; // one command per pixel moved
+    draggingLfo.lastX = px;
+    draggingLfo.lastY = py;
+    if (draggingLfo.what === "wave") controls.dragLfoWave(px, py, begin);
+    else controls.setLfoRate(px);
+  };
+
   const down = (event: PointerEvent) => {
     if (event.button !== 0 || controls.blocked()) return;
     const { x, y } = toScreen(event);
@@ -121,6 +139,15 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
         break;
       case "filterType":
         controls.setFilterType(hit.type);
+        break;
+      case "lfoButton":
+        controls.setLfo(hit.name, hit.value);
+        break;
+      case "lfoWave":
+      case "lfoRate":
+        draggingLfo = { what: hit.kind === "lfoWave" ? "wave" : "rate", lastX: Number.NaN, lastY: Number.NaN };
+        canvas.setPointerCapture(event.pointerId);
+        dragLfo(x, y, true);
         break;
       case "envelope":
         draggingHandle = { handle: hit.handle, filter: hit.filter === true, lastX: Number.NaN, lastY: Number.NaN };
@@ -161,14 +188,19 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
       dragCutoff(x, y);
       return;
     }
+    if (draggingLfo) {
+      dragLfo(x, y);
+      return;
+    }
     const hit = hitTest(controls.view(), x, y);
-    canvas.style.cursor = hit?.kind === "marker" ? "ew-resize" : hit?.kind === "envelope" || hit?.kind === "cutoff" ? "move" : hit ? "pointer" : "default";
+    canvas.style.cursor = hit?.kind === "marker" ? "ew-resize" : hit?.kind === "envelope" || hit?.kind === "cutoff" || hit?.kind === "lfoWave" ? "move" : hit?.kind === "lfoRate" ? "ew-resize" : hit ? "pointer" : "default";
   };
 
   const end = () => {
     dragging = null;
     draggingHandle = null;
     draggingCutoff = null;
+    draggingLfo = null;
     if (draggingOther) controls.releaseOther();
     draggingOther = false;
   };

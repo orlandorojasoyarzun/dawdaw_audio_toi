@@ -1,10 +1,13 @@
 import type { SamplerParams } from "../../shared/sample.ts";
 
-export type ParamKind = "position" | "semitones" | "decibels" | "switch" | "beats" | "envelope" | "filter";
+export type ParamKind = "position" | "semitones" | "decibels" | "switch" | "beats" | "envelope" | "filter" | "lfo";
 
 /** One button of the parameter bar: which engine parameter it drives and how far a key press moves it. */
 export interface ParamTab {
+  /** What the button says: short, because the whole bar has to fit the screen. */
   label: string;
+  /** The full name, for the readout under the bar; the label when there is none. */
+  name?: string;
   /** The name the engine's "set" command knows it by. */
   engineName: string;
   kind: ParamKind;
@@ -27,10 +30,10 @@ export function effectiveLoop(p: SamplerParams): { from: number; to: number } {
 
 // The order here is the order on screen, and the order the selection walks through.
 export const PARAM_TABS: readonly ParamTab[] = [
-  { label: "START", engineName: "start", kind: "position", fine: 0.001, coarse: 0.01, read: (p) => p.start },
-  { label: "LP-S", engineName: "loopStart", kind: "position", fine: 0.001, coarse: 0.01, read: (p) => effectiveLoop(p).from },
-  { label: "LP-E", engineName: "loopEnd", kind: "position", fine: 0.001, coarse: 0.01, read: (p) => effectiveLoop(p).to },
-  { label: "END", engineName: "end", kind: "position", fine: 0.001, coarse: 0.01, read: (p) => p.end },
+  { label: "ST", name: "START", engineName: "start", kind: "position", fine: 0.001, coarse: 0.01, read: (p) => p.start },
+  { label: "LS", name: "LOOP-S", engineName: "loopStart", kind: "position", fine: 0.001, coarse: 0.01, read: (p) => effectiveLoop(p).from },
+  { label: "LE", name: "LOOP-E", engineName: "loopEnd", kind: "position", fine: 0.001, coarse: 0.01, read: (p) => effectiveLoop(p).to },
+  { label: "EN", name: "END", engineName: "end", kind: "position", fine: 0.001, coarse: 0.01, read: (p) => p.end },
   { label: "TUNE", engineName: "tune", kind: "semitones", fine: 0.1, coarse: 1, read: (p) => p.tune },
   { label: "GAIN", engineName: "gain", kind: "decibels", fine: 0.5, coarse: 3, read: (p) => p.gainDb },
   { label: "LOOP", engineName: "loop", kind: "switch", fine: 1, coarse: 1, read: (p) => (p.loop ? 1 : 0) },
@@ -40,6 +43,8 @@ export const PARAM_TABS: readonly ParamTab[] = [
   { label: "ENV", engineName: "", kind: "envelope", fine: 0, coarse: 0, read: () => 0 },
   // The same for the filter: eight values, picked with N (see FILTER_FIELDS).
   { label: "FLT", engineName: "", kind: "filter", fine: 0, coarse: 0, read: () => 0 },
+  // And for the LFO: six values (see LFO_FIELDS).
+  { label: "LFO", engineName: "", kind: "lfo", fine: 0, coarse: 0, read: () => 0 },
 ];
 
 /** The index of the ENV button in PARAM_TABS. */
@@ -47,6 +52,9 @@ export const ENVELOPE_TAB = PARAM_TABS.findIndex((tab) => tab.kind === "envelope
 
 /** The index of the FLT button in PARAM_TABS. */
 export const FILTER_TAB = PARAM_TABS.findIndex((tab) => tab.kind === "filter");
+
+/** The index of the LFO button in PARAM_TABS. */
+export const LFO_TAB = PARAM_TABS.findIndex((tab) => tab.kind === "lfo");
 
 /** The four values of the volume envelope. Times move by a ratio (a millisecond and a few seconds both matter). */
 export const ENVELOPE_FIELDS = [
@@ -106,6 +114,56 @@ export function stepFilter(field: number, params: SamplerParams, direction: 1 | 
   }
 }
 
+export const LFO_DESTINATIONS = ["OFF", "CUT", "PITCH", "VOL"] as const;
+export const LFO_SHAPES = ["SIN", "TRI", "SQR", "SAW+", "SAW-", "S&H"] as const;
+/** The divisions of the tempo, by the length of a cycle: a sixteenth, an eighth, a quarter and a half note, then bars. */
+export const LFO_DIVISIONS = ["1/16", "1/8", "1/4", "1/2", "1BAR", "2BAR", "4BAR", "8BAR"] as const;
+
+// Mirrors Lfo.h in the engine: how far the amount (0..1) moves each destination. Change both together.
+export const LFO_CUTOFF_OCTAVES = 4;
+export const LFO_PITCH_SEMITONES = 12; // at full amount; the pitch follows the square of the amount
+export const LFO_MIN_RATE = 0.05;
+export const LFO_MAX_RATE = 20;
+
+/** What the amount means for the destination it is aimed at, as text. */
+export function lfoAmountText(p: SamplerParams): string {
+  if (p.lfoDest === 1) return `${(LFO_CUTOFF_OCTAVES * p.lfoAmount).toFixed(1)}OCT`;
+  if (p.lfoDest === 2) return `${(LFO_PITCH_SEMITONES * p.lfoAmount * p.lfoAmount).toFixed(2)}ST`;
+  return `${Math.round(p.lfoAmount * 100)}%`;
+}
+
+/** The six values of the LFO, in the order N walks through them. */
+export const LFO_FIELDS = [
+  { label: "DEST", engineName: "lfoDest", text: (p: SamplerParams) => LFO_DESTINATIONS[p.lfoDest] ?? "OFF" },
+  { label: "SHAPE", engineName: "lfoShape", text: (p: SamplerParams) => LFO_SHAPES[p.lfoShape] ?? "SIN" },
+  { label: "AMT", engineName: "lfoAmount", text: lfoAmountText },
+  { label: "SYNC", engineName: "lfoSync", text: (p: SamplerParams) => (p.lfoSync ? "ON" : "OFF") },
+  { label: "RATE", engineName: "lfoRate", text: (p: SamplerParams) => (p.lfoSync ? (LFO_DIVISIONS[p.lfoDivision] ?? "1/4") : `${p.lfoRate.toFixed(2)}HZ`) },
+  { label: "PHASE", engineName: "lfoPhase", text: (p: SamplerParams) => `${Math.round(p.lfoPhase * 360)}DEG` },
+] as const;
+
+/** The command that moves one LFO value a step; the engine clamps it. Destination and shape walk round their lists, the sync
+    switch flips, the rate goes by a ratio in Hz or by one division when synced, the phase by 5 degrees (45 with Shift). */
+export function stepLfo(field: number, params: SamplerParams, direction: 1 | -1, coarse: boolean): string {
+  const name = LFO_FIELDS[field]!.engineName;
+  const clean = (value: number, decimals: number) => (Math.round(value * 10 ** decimals) / 10 ** decimals).toFixed(decimals);
+  switch (name) {
+    case "lfoDest":
+      return `set lfoDest ${(params.lfoDest + direction + LFO_DESTINATIONS.length) % LFO_DESTINATIONS.length}`;
+    case "lfoShape":
+      return `set lfoShape ${(params.lfoShape + direction + LFO_SHAPES.length) % LFO_SHAPES.length}`;
+    case "lfoSync":
+      return `set lfoSync ${params.lfoSync ? 0 : 1}`;
+    case "lfoAmount":
+      return `set lfoAmount ${clean(Math.min(1, Math.max(0, params.lfoAmount + direction * (coarse ? 0.1 : 0.01))), 3)}`;
+    case "lfoRate":
+      if (params.lfoSync) return `set lfoDivision ${Math.min(LFO_DIVISIONS.length - 1, Math.max(0, params.lfoDivision + direction))}`;
+      return `set lfoRate ${clean(Math.min(LFO_MAX_RATE, Math.max(LFO_MIN_RATE, params.lfoRate * (direction === 1 ? (coarse ? 1.5 : 1.1) : 1 / (coarse ? 1.5 : 1.1)))), 2)}`;
+    default:
+      return `set lfoPhase ${clean((((params.lfoPhase + (direction * (coarse ? 45 : 5)) / 360) % 1) + 1) % 1, 4)}`;
+  }
+}
+
 export const DEFAULT_PARAMS: SamplerParams = {
   start: 0,
   end: 1,
@@ -136,7 +194,7 @@ export const DEFAULT_PARAMS: SamplerParams = {
   lfoPhase: 0,
 };
 
-const DECIMALS: Record<ParamKind, number> = { position: 4, semitones: 2, decibels: 1, switch: 0, beats: 2, envelope: 3, filter: 3 };
+const DECIMALS: Record<ParamKind, number> = { position: 4, semitones: 2, decibels: 1, switch: 0, beats: 2, envelope: 3, filter: 3, lfo: 3 };
 
 /** Shift on the BEATS button: the next power of two above or below, so a loop goes 4, 8, 16, 32.
     Going down from 1 switches the feature off (0). */
@@ -154,7 +212,7 @@ export function stepBeats(beats: number, direction: 1 | -1): number {
 /** The command that moves `tab` one step from where it is now. The engine clamps it to the valid range. */
 export function stepCommand(tab: ParamTab, params: SamplerParams, direction: 1 | -1, coarse: boolean): string {
   if (tab.kind === "switch") return `set ${tab.engineName} ${tab.read(params) ? 0 : 1}`;
-  if (tab.kind === "envelope" || tab.kind === "filter") return ""; // moved with stepEnvelope or stepFilter, which know which value
+  if (tab.kind === "envelope" || tab.kind === "filter" || tab.kind === "lfo") return ""; // moved with stepEnvelope, stepFilter or stepLfo, which know which value
 
   if (tab.kind === "beats" && coarse) return `set ${tab.engineName} ${stepBeats(tab.read(params), direction).toFixed(2)}`;
 

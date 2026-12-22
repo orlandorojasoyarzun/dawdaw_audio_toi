@@ -1,5 +1,5 @@
 import type { LoadedSample } from "../../../shared/sample.ts";
-import { ENVELOPE_FIELDS, ENVELOPE_TAB, FILTER_FIELDS, FILTER_TAB, PARAM_TABS } from "../parameters.ts";
+import { ENVELOPE_FIELDS, ENVELOPE_TAB, FILTER_FIELDS, FILTER_TAB, LFO_DIVISIONS, LFO_FIELDS, PARAM_TABS } from "../parameters.ts";
 import type { Framebuffer } from "./gfx.ts";
 import {
   type EditorView,
@@ -15,6 +15,16 @@ import {
   TAB_ROW,
   envelopeShape,
   filterGainDb,
+  LFO_CYCLES_SHOWN,
+  LFO_DEST_BUTTONS,
+  LFO_DIVISION_BUTTONS,
+  LFO_PLOT,
+  LFO_SHAPE_BUTTONS,
+  LFO_SLIDER,
+  LFO_SYNC_BUTTONS,
+  lfoColumns,
+  lfoRing,
+  lfoSliderX,
   filterShape,
   WAVE_W,
   WAVE_X,
@@ -151,6 +161,68 @@ function drawDisc(fb: Framebuffer, cx: number, cy: number, r: number, shade: Sha
   }
 }
 
+/** The LFO over the main panel of the LFO tab: the buttons for the destination, the shape and the speed, and the wave itself,
+    two cycles from the start of a note, as tall as the amount, with a ring on its highest point that is dragged to change
+    the amount (up and down) and the phase (sideways). */
+function drawLfoPanel(fb: Framebuffer, view: EditorView): void {
+  const { params } = view;
+  const { x: left, w, top, bottom } = LFO_PLOT;
+  const centre = Math.round((top + bottom) / 2);
+  const half = (bottom - top) / 2;
+
+  for (const b of LFO_DEST_BUTTONS) fb.text(b.col, 2, b.label, b.value === params.lfoDest ? PAPER : INK, b.value === params.lfoDest ? INK : undefined);
+  for (const b of LFO_SHAPE_BUTTONS) fb.text(b.col, 2, b.label, b.value === params.lfoShape ? PAPER : INK, b.value === params.lfoShape ? INK : undefined);
+  for (const b of LFO_SYNC_BUTTONS) fb.text(b.col, 3, b.label, b.sync === params.lfoSync ? PAPER : INK, b.sync === params.lfoSync ? INK : undefined);
+  if (params.lfoSync) {
+    for (const b of LFO_DIVISION_BUTTONS) fb.text(b.col, 3, b.label, b.value === params.lfoDivision ? PAPER : INK, b.value === params.lfoDivision ? INK : undefined);
+  } else {
+    // The rate in Hz, on a log scale from 0.05 to 20.
+    fb.rect(LFO_SLIDER.x, 3 * CELL_H + 5, LFO_SLIDER.w, 2, SHADOW);
+    fb.rect(lfoSliderX(params.lfoRate) - 2, 3 * CELL_H + 1, 5, 10, INK);
+  }
+
+  fb.frame(left, top, w, bottom - top + 1, SHADOW);
+  fb.dottedH(left, top + 1, w, GRID);
+  fb.dottedH(left, bottom - 1, w, GRID);
+  fb.dottedH(left, centre, w, SHADOW);
+  // A dotted line where each cycle starts: the phase shifts them.
+  for (let cycle = Math.ceil(params.lfoPhase + 1e-6); cycle < params.lfoPhase + LFO_CYCLES_SHOWN; cycle++) {
+    fb.dottedV(left + Math.round(((cycle - params.lfoPhase) / LFO_CYCLES_SHOWN) * (w - 1)), top + 1, bottom - top - 1, GRID);
+  }
+
+  const on = params.lfoDest !== 0;
+  const values = lfoColumns(params);
+  const ys = values.map((value) => Math.round(centre - value * params.lfoAmount * half));
+  if (on) {
+    for (let i = 1; i < w; i++) drawLine(fb, left + i - 1, ys[i - 1]!, left + i, ys[i]!, 4, PAPER);
+    for (let i = 1; i < w; i++) drawLine(fb, left + i - 1, ys[i - 1]!, left + i, ys[i]!, 2, INK);
+  } else {
+    for (let i = 1; i < w; i++) if (i % 6 < 3) drawLine(fb, left + i - 1, ys[i - 1]!, left + i, ys[i]!, 2, SHADOW);
+  }
+
+  const ring = lfoRing(params);
+  const active = view.lfoField === 2 || view.lfoField === 5;
+  drawDisc(fb, ring.x, ring.y, active ? 6 : 5, INK);
+  drawDisc(fb, ring.x, ring.y, 3, PAPER);
+  if (!on) drawDisc(fb, ring.x, ring.y, 1, SHADOW);
+
+  fb.text(1, 19, "NOTE ON", SHADOW);
+  const cycle = params.lfoSync ? (60 / Math.max(20, view.transport.bpm)) * [0.25, 0.5, 1, 2, 4, 8, 16, 32][params.lfoDivision]! : 1 / params.lfoRate;
+  const length = params.lfoSync ? `${LFO_DIVISIONS[params.lfoDivision]} = ${cycle.toFixed(2)}S` : `1 CYCLE = ${cycle.toFixed(2)}S`;
+  fb.text(COLS - length.length - 2, 19, length, SHADOW);
+}
+
+/** The six LFO values in a row, the one UP/DN moves inverted. */
+function drawLfoReadout(fb: Framebuffer, view: EditorView): void {
+  let col = 1;
+  for (const [i, field] of LFO_FIELDS.entries()) {
+    const text = `${field.label}:${field.text(view.params)}`;
+    const selected = i === view.lfoField;
+    fb.text(col, 21, text, selected ? PAPER : INK, selected ? INK : undefined);
+    col += text.length + 3;
+  }
+}
+
 /** The filter as Ableton draws it, over the main panel of the FLT tab: frequency across on a log scale, gain up in dB, the
     curve of what the filter lets through and the ring at its cutoff. Low pass falls to the right, high pass to the left,
     band pass is a peak. The four buttons above pick the type. */
@@ -246,9 +318,9 @@ function readout(view: EditorView): string {
 
   switch (tab.kind) {
     case "position": {
-      if (!view.sample) return `${tab.label} = --`;
+      if (!view.sample) return `${tab.name ?? tab.label} = --`;
       const seconds = value * view.sample.seconds;
-      return `${tab.label} = FILE ${seconds.toFixed(3)}S    FRAME ${Math.round(seconds * view.sample.sampleRate)}`;
+      return `${tab.name ?? tab.label} = FILE ${seconds.toFixed(3)}S    FRAME ${Math.round(seconds * view.sample.sampleRate)}`;
     }
     case "semitones":
       return `${tab.label} = ${value > 0 ? "+" : ""}${value.toFixed(2)} ST`;
@@ -260,7 +332,8 @@ function readout(view: EditorView): string {
       return `${tab.label} = ${value ? "ON" : "OFF"}`;
     case "envelope":
     case "filter":
-      return ""; // drawn field by field: see drawEnvelopeReadout and drawFilterReadout
+    case "lfo":
+      return ""; // drawn field by field: see drawEnvelopeReadout, drawFilterReadout and drawLfoReadout
   }
 }
 
@@ -301,6 +374,8 @@ export function drawSampleEditor(fb: Framebuffer, view: EditorView): void {
   const { y: waveY, h: waveH } = MAIN;
   if (PARAM_TABS[view.tab]!.kind === "filter") {
     drawFilterPlot(fb, view);
+  } else if (PARAM_TABS[view.tab]!.kind === "lfo") {
+    drawLfoPanel(fb, view);
   } else {
     for (let col = 1; col < COLS - 8; col += 10) fb.dottedV(col * CELL_W, waveY + 1, waveH - 2, GRID);
     if (sample) {
@@ -328,10 +403,11 @@ export function drawSampleEditor(fb: Framebuffer, view: EditorView): void {
   const kind = PARAM_TABS[view.tab]!.kind;
   if (kind === "envelope") drawEnvelopeReadout(fb, view);
   else if (kind === "filter") drawFilterReadout(fb, view);
+  else if (kind === "lfo") drawLfoReadout(fb, view);
   else fb.text(1, 21, readout(view), INK);
   // The filter's row is full: its hint is in the help (N picks a value, UP/DN moves it).
   const hint = kind === "envelope" ? "N:VALUE UP/DN:ADJ" : "SPC:PLAY O:OPEN <>:SEL UP/DN:ADJ";
-  if (kind !== "filter") fb.text(COLS - hint.length - 1, 21, hint, INK);
+  if (kind !== "filter" && kind !== "lfo") fb.text(COLS - hint.length - 1, 21, hint, INK);
 
   // Rows 22-28: whole-sample overview
   const { y: ovY, h: ovH } = OVERVIEW;

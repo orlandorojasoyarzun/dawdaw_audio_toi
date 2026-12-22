@@ -55,7 +55,7 @@ function keyboardColumns(mod: string): readonly (readonly Section[])[] {
           ["LEFT/RIGHT", "SELECT BUTTON"],
           ["UP/DOWN", "CHANGE VALUE"],
           ["SHIFT+UP/DN", "BIG STEP"],
-          ["N", "ENV/FLT: PICK VALUE"],
+          ["N", "ENV/FLT/LFO: PICK VALUE"],
         ],
       ],
       [
@@ -100,6 +100,8 @@ function mouseColumns(): readonly (readonly Section[])[] {
           ["DRAG", "ENV POINTS (ENV)"],
           ["DRAG", "FILTER RING / CURVE"],
           ["CLICK", "FILTER TYPE (FLT)"],
+          ["DRAG", "LFO WAVE / RATE"],
+          ["CLICK", "LFO BUTTONS (LFO)"],
         ],
       ],
       [

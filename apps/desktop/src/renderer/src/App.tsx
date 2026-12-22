@@ -4,9 +4,9 @@ import { MAX_BARS, MAX_BPM, MAX_CLIPS, MAX_VOLUME_DB, MIN_BPM, MIN_VOLUME_DB, PA
 import { DEFAULT_GENERATOR, GENERATOR_FIELDS, nudge, nudgeSteps, randomCommand, type GeneratorSettings } from "./generator.ts";
 import { installKeyboard } from "./keyboard.ts";
 import { installMouse } from "./mouse.ts";
-import { DEFAULT_PARAMS, ENVELOPE_FIELDS, ENVELOPE_TAB, FILTER_FIELDS, FILTER_TAB, PARAM_TABS, stepCommand, stepEnvelope, stepFilter } from "./parameters.ts";
+import { DEFAULT_PARAMS, ENVELOPE_FIELDS, ENVELOPE_TAB, FILTER_FIELDS, FILTER_TAB, LFO_FIELDS, LFO_TAB, PARAM_TABS, stepCommand, stepEnvelope, stepFilter, stepLfo } from "./parameters.ts";
 import { Framebuffer } from "./screen/gfx.ts";
-import { envelopeFromPointer, filterFromCircle, filterFromPointer } from "./screen/layout.ts";
+import { LFO_CYCLES_SHOWN, LFO_PLOT, envelopeFromPointer, filterFromCircle, filterFromPointer, lfoAmountAtY, lfoRateAtX, lfoRing } from "./screen/layout.ts";
 import { VISIBLE_BARS, barAtX, clipHitAt, drawArrangement, stepAt, timelineAt } from "./screen/arrangement.ts";
 import { drawHelp } from "./screen/help.ts";
 import { MASTER, STRIPS, dbAtY, drawMixer, mixerHit } from "./screen/mixer.ts";
@@ -50,6 +50,8 @@ export function App() {
     let tab = 0;
     let envField = 0; // which envelope value the ENV button moves: index into ENVELOPE_FIELDS
     let fltField = 0; // and which filter value the FLT button moves: index into FILTER_FIELDS
+    let lfoField = 0; // and which LFO value the LFO button moves: index into LFO_FIELDS
+    let lfoDrag = { x: 0, phase: 0, peak: 1 }; // where the wave was grabbed: its x, its phase then, and how high its highest point sits
     let track = 0; // the selected track, 0-based
     let view: "sample" | "arrangement" | "mixer" = "sample";
     // The faders as the engine last reported them, and the strip the mixer keys act on (the last one is the master).
@@ -106,6 +108,7 @@ export function App() {
       transport,
       envField,
       fltField,
+      lfoField,
     });
 
     const fb = new Framebuffer();
@@ -411,6 +414,11 @@ export function App() {
           redraw();
           return;
         }
+        if (view === "sample" && PARAM_TABS[tab]!.kind === "lfo") {
+          lfoField = (lfoField + 1) % LFO_FIELDS.length;
+          redraw();
+          return;
+        }
         if (view !== "arrangement") return;
         // On the timeline , and . resize the clip, so the settings menu takes the keys over: N moves to the steps of
         // the clip under the cursor (Esc comes back), where , and . change the setting that N picked.
@@ -472,6 +480,10 @@ export function App() {
         }
         if (PARAM_TABS[tab]!.kind === "filter") {
           engine.send(`track ${track} ${stepFilter(fltField, paramsOf[track]!, direction, coarse)}`);
+          return;
+        }
+        if (PARAM_TABS[tab]!.kind === "lfo") {
+          engine.send(`track ${track} ${stepLfo(lfoField, paramsOf[track]!, direction, coarse)}`);
           return;
         }
         engine.send(`track ${track} ${stepCommand(PARAM_TABS[tab]!, paramsOf[track]!, direction, coarse)}`);
@@ -620,6 +632,30 @@ export function App() {
         const { cutoff, resonance } = filterFromCircle(x, y);
         engine.send(`track ${track} set cutoff ${cutoff.toFixed(1)}`);
         engine.send(`track ${track} set resonance ${resonance.toFixed(3)}`);
+      },
+      setLfo(name, value) {
+        if (!samples[track]) return;
+        selectTab(LFO_TAB);
+        lfoField = Math.max(0, LFO_FIELDS.findIndex((field) => field.engineName === (name === "lfoDivision" ? "lfoRate" : name)));
+        engine.send(`track ${track} set ${name} ${value}`);
+      },
+      dragLfoWave(x, y, begin) {
+        if (!samples[track]) return;
+        const p = paramsOf[track]!;
+        if (begin) lfoDrag = { x, phase: p.lfoPhase, peak: lfoRing(p).peak };
+        selectTab(LFO_TAB);
+        lfoField = 2; // the keyboard carries on from the wave: the amount, and N goes on to the others
+        // Sideways: the wave follows the pointer, so its phase moves the other way (two cycles span the width).
+        const shift = (LFO_CYCLES_SHOWN * (x - lfoDrag.x)) / (LFO_PLOT.w - 1);
+        const phase = (((lfoDrag.phase - shift) % 1) + 1) % 1;
+        engine.send(`track ${track} set lfoAmount ${lfoAmountAtY(y, lfoDrag.peak).toFixed(3)}`);
+        engine.send(`track ${track} set lfoPhase ${phase.toFixed(4)}`);
+      },
+      setLfoRate(x) {
+        if (!samples[track]) return;
+        selectTab(LFO_TAB);
+        lfoField = 4;
+        engine.send(`track ${track} set lfoRate ${lfoRateAtX(x).toFixed(2)}`);
       },
       setFilterType(type) {
         if (!samples[track]) return;

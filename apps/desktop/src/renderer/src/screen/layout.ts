@@ -1,7 +1,7 @@
 // Where things are on the editor screen. Drawing and mouse hit-testing both read this, so a
 // button or marker is clickable exactly where it is drawn. Pure data and functions, no DOM.
 import type { LoadedSample, SamplerParams, Transport } from "../../../shared/sample.ts";
-import { DEFAULT_PARAMS, effectiveLoop, FILTER_TAB, PARAM_TABS, type ParamTab } from "../parameters.ts";
+import { DEFAULT_PARAMS, effectiveLoop, FILTER_TAB, LFO_DIVISIONS, LFO_MAX_RATE, LFO_MIN_RATE, LFO_TAB, PARAM_TABS, type ParamTab } from "../parameters.ts";
 import { STATUS_ROW, TRANSPORT_COL, TRANSPORT_WIDTH } from "./status.ts";
 import { CELL_H, CELL_W, SCREEN_W } from "./theme.ts";
 
@@ -19,6 +19,8 @@ export interface EditorView {
   envField: number;
   /** Index into FILTER_FIELDS of the filter value the FLT button moves. */
   fltField: number;
+  /** Index into LFO_FIELDS of the LFO value the LFO button moves. */
+  lfoField: number;
 }
 
 // The waveform is drawn one pixel column per step, inside a one-cell margin on each side.
@@ -77,6 +79,7 @@ export function tabLabel(tab: ParamTab, params: SamplerParams): string {
   // Padded to a fixed width, like the loop button, so the buttons never move.
   if (tab.kind === "envelope") return "ENV";
   if (tab.kind === "filter") return "FLT";
+  if (tab.kind === "lfo") return "LFO";
   if (tab.kind === "beats") return `BEATS:${(params.beats > 0 ? String(params.beats) : "--").padStart(4)}`;
   return tab.label;
 }
@@ -259,6 +262,104 @@ export const FILTER_TYPE_BUTTONS = [
 ] as const;
 const TYPE_BUTTON_ROW = 2;
 
+// The LFO panel, over the main panel of the LFO tab: buttons for the destination and the shape on the first row, for the
+// speed on the second (Hz, or the tempo and its divisions), and below them the wave itself, two cycles of it, as tall as
+// the amount. Dragging the wave up and down sets the amount, and sideways slides its phase.
+export const LFO_DEST_BUTTONS = [
+  { value: 0, label: "[OFF]", col: 1 },
+  { value: 1, label: "[CUT]", col: 7 },
+  { value: 2, label: "[PITCH]", col: 13 },
+  { value: 3, label: "[VOL]", col: 21 },
+] as const;
+export const LFO_SHAPE_BUTTONS = [
+  { value: 0, label: "[SIN]", col: 29 },
+  { value: 1, label: "[TRI]", col: 35 },
+  { value: 2, label: "[SQR]", col: 41 },
+  { value: 3, label: "[SAW+]", col: 47 },
+  { value: 4, label: "[SAW-]", col: 54 },
+  { value: 5, label: "[S&H]", col: 61 },
+] as const;
+export const LFO_SYNC_BUTTONS = [
+  { sync: false, label: "[HZ]", col: 1 },
+  { sync: true, label: "[SYNC]", col: 6 },
+] as const;
+const LFO_BUTTON_ROW = 2;
+const LFO_RATE_ROW = 3;
+/** Where the row of divisions (synced) or the rate slider (in Hz) starts and how long it is, in text cells. */
+const LFO_RATE_COL = 14;
+const LFO_RATE_COLS = 52;
+
+/** The division buttons, side by side, brackets included. */
+export const LFO_DIVISION_BUTTONS = (() => {
+  let col = LFO_RATE_COL;
+  return LFO_DIVISIONS.map((name, value) => {
+    const label = `[${name}]`;
+    const button = { value, label, col };
+    col += label.length + 1;
+    return button;
+  });
+})();
+
+/** The wave's area, in pixels. */
+export const LFO_PLOT = { x: WAVE_X, w: WAVE_W, top: MAIN.y + 3 * CELL_H + 6, bottom: MAIN.y + MAIN.h - CELL_H - 2 };
+export const LFO_CYCLES_SHOWN = 2;
+
+/** The slider that sets the rate in Hz: its first pixel, its width, and where a rate sits on it (log scale). */
+export const LFO_SLIDER = { x: LFO_RATE_COL * CELL_W, w: LFO_RATE_COLS * CELL_W };
+export function lfoSliderX(hz: number): number {
+  return Math.round(LFO_SLIDER.x + (Math.log(hz / LFO_MIN_RATE) / Math.log(LFO_MAX_RATE / LFO_MIN_RATE)) * (LFO_SLIDER.w - 1));
+}
+export function lfoRateAtX(x: number): number {
+  const fraction = Math.min(1, Math.max(0, (x - LFO_SLIDER.x) / (LFO_SLIDER.w - 1)));
+  return LFO_MIN_RATE * (LFO_MAX_RATE / LFO_MIN_RATE) ** fraction;
+}
+
+/** The wave at a point of its cycle, -1..1. Mirrors the shapes of Lfo.h; sample and hold is a made-up row of values, a new one
+    per cycle, only to show what it looks like. */
+export function lfoWave(shape: number, phase: number, cycle: number): number {
+  switch (shape) {
+    case 0:
+      return Math.sin(2 * Math.PI * phase);
+    case 1:
+      return phase < 0.5 ? 4 * phase - 1 : 3 - 4 * phase;
+    case 2:
+      return phase < 0.5 ? 1 : -1;
+    case 3:
+      return 2 * phase - 1;
+    case 4:
+      return 1 - 2 * phase;
+    default:
+      return [0.8, -0.5, 1, -0.9, 0.3, -0.2][((cycle % 6) + 6) % 6]!;
+  }
+}
+
+/** The wave as drawn, one value per pixel column, before the amount scales it: two cycles from the start of a note, shifted by the phase. */
+export function lfoColumns(params: SamplerParams): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < LFO_PLOT.w; i++) {
+    const position = params.lfoPhase + (LFO_CYCLES_SHOWN * i) / (LFO_PLOT.w - 1);
+    out.push(lfoWave(params.lfoShape, position - Math.floor(position), Math.floor(position)));
+  }
+  return out;
+}
+
+/** The point of the wave that the ring sits on: the first of its highest values, at the height the amount gives it. */
+export function lfoRing(params: SamplerParams): { x: number; y: number; peak: number } {
+  const values = lfoColumns(params);
+  let at = 0;
+  for (let i = 1; i < values.length; i++) if (values[i]! > values[at]! + 1e-6) at = i;
+  const centre = (LFO_PLOT.top + LFO_PLOT.bottom) / 2;
+  const half = (LFO_PLOT.bottom - LFO_PLOT.top) / 2;
+  return { x: LFO_PLOT.x + at, y: Math.round(centre - values[at]! * params.lfoAmount * half), peak: values[at]! };
+}
+
+/** The amount a pointer height stands for, given how high the ring's point sits on the wave when the amount is 1. */
+export function lfoAmountAtY(y: number, peak: number): number {
+  const centre = (LFO_PLOT.top + LFO_PLOT.bottom) / 2;
+  const half = (LFO_PLOT.bottom - LFO_PLOT.top) / 2;
+  return Math.round(Math.min(1, Math.max(0, (centre - y) / (half * Math.max(0.05, peak)))) * 1000) / 1000;
+}
+
 /** The filter values a drag of one handle sets, from the pointer position (in screen pixels). Handle 0 is the attack peak (its
     time is the attack, its height the amount of octaves), 1 the end of the decay (decay, and the sustain as a share of the
     amount), 2 the end of the release (release, and its height is the cutoff the curve returns to). */
@@ -316,6 +417,10 @@ export type Hit =
   /** The filter plot (FLT tab): the circle, or anywhere in it, drags the cutoff and the resonance. */
   | { kind: "cutoff" }
   | { kind: "filterType"; type: number }
+  /** The LFO tab: a button (the engine's name for the value, and the value to set), the wave (drag it), or the rate slider. */
+  | { kind: "lfoButton"; name: string; value: number }
+  | { kind: "lfoWave" }
+  | { kind: "lfoRate" }
   | { kind: "tab"; tab: number }
   | { kind: "marker"; tab: number }
   | { kind: "transport" };
@@ -343,6 +448,26 @@ export function hitTest(view: EditorView, x: number, y: number): Hit | null {
   if (!view.sample || !(inPanel(MAIN) || inPanel(OVERVIEW))) return null;
 
   const filter = view.tab === FILTER_TAB;
+  // On the LFO tab the main panel is the LFO's: its buttons, the rate slider or divisions, and the wave.
+  if (view.tab === LFO_TAB && inPanel(MAIN)) {
+    const within = (b: { col: number; label: string }) => col >= b.col && col < b.col + b.label.length;
+    if (row === LFO_BUTTON_ROW) {
+      const dest = LFO_DEST_BUTTONS.find(within);
+      if (dest) return { kind: "lfoButton", name: "lfoDest", value: dest.value };
+      const shape = LFO_SHAPE_BUTTONS.find(within);
+      return shape ? { kind: "lfoButton", name: "lfoShape", value: shape.value } : null;
+    }
+    if (row === LFO_RATE_ROW) {
+      const sync = LFO_SYNC_BUTTONS.find(within);
+      if (sync) return { kind: "lfoButton", name: "lfoSync", value: sync.sync ? 1 : 0 };
+      if (view.params.lfoSync) {
+        const division = LFO_DIVISION_BUTTONS.find(within);
+        return division ? { kind: "lfoButton", name: "lfoDivision", value: division.value } : null;
+      }
+      return x >= LFO_SLIDER.x - 4 && x <= LFO_SLIDER.x + LFO_SLIDER.w + 4 ? { kind: "lfoRate" } : null;
+    }
+    return y >= LFO_PLOT.top - 3 && y <= LFO_PLOT.bottom + 3 ? { kind: "lfoWave" } : null;
+  }
   // On the FLT tab the main panel is the filter plot: the type buttons and the plot itself, with no markers.
   if (filter && inPanel(MAIN)) {
     if (row === TYPE_BUTTON_ROW) {
