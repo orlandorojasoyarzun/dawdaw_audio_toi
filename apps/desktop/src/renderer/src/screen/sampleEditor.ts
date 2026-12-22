@@ -1,5 +1,5 @@
 import type { LoadedSample } from "../../../shared/sample.ts";
-import { PARAM_TABS } from "../parameters.ts";
+import { ENVELOPE_FIELDS, ENVELOPE_TAB, PARAM_TABS } from "../parameters.ts";
 import type { Framebuffer } from "./gfx.ts";
 import {
   type EditorView,
@@ -7,6 +7,7 @@ import {
   markerRank,
   OVERVIEW,
   TAB_ROW,
+  envelopeShape,
   WAVE_W,
   WAVE_X,
   markerX,
@@ -15,12 +16,12 @@ import {
   visibleMarkers,
 } from "./layout.ts";
 import { drawStatusBar } from "./status.ts";
-import { CELL_H, CELL_W, COLS, GRID, INK, PAPER, SCREEN_W } from "./theme.ts";
+import { CELL_H, CELL_W, COLS, GRID, INK, PAPER, SCREEN_W, SHADOW, type Shade } from "./theme.ts";
 
 export type { EditorView };
 
 /** Draws the waveform summary as one vertical bar per pixel column, spanning lowest to highest. */
-function drawWave(fb: Framebuffer, sample: LoadedSample, y: number, h: number): void {
+function drawWave(fb: Framebuffer, sample: LoadedSample, y: number, h: number, shade: Shade = INK): void {
   const mid = y + (h >> 1);
   const half = (h >> 1) - 5;
   fb.dottedH(WAVE_X, mid, WAVE_W, GRID);
@@ -40,7 +41,41 @@ function drawWave(fb: Framebuffer, sample: LoadedSample, y: number, h: number): 
 
     const top = mid - Math.round((highest / 127) * half);
     const bottom = mid - Math.round((lowest / 127) * half);
-    fb.rect(WAVE_X + i, top, 1, Math.max(1, bottom - top + 1), INK);
+    fb.rect(WAVE_X + i, top, 1, Math.max(1, bottom - top + 1), shade);
+  }
+}
+
+/** A straight line `thick` pixels wide, drawn pixel by pixel (the screen has no line primitive). */
+function drawLine(fb: Framebuffer, x0: number, y0: number, x1: number, y1: number, thick: number, shade: Shade): void {
+  const steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
+  const offset = thick >> 1;
+  for (let i = 0; i <= steps; i++) {
+    const x = Math.round(x0 + ((x1 - x0) * i) / steps);
+    const y = Math.round(y0 + ((y1 - y0) * i) / steps);
+    fb.rect(x - offset, y - offset, thick, thick, shade);
+  }
+}
+
+/** The volume envelope of a note over the overview: a dark line with a light edge so it reads over the waveform.
+    The three corners that can be dragged get a square; the one the ENV button moves is solid. */
+function drawEnvelope(fb: Framebuffer, view: EditorView): void {
+  const shape = envelopeShape(view);
+  if (!shape) return;
+  const { points } = shape;
+
+  // Where the note is let go: a dotted line, because the real moment depends on the step.
+  fb.dottedV(points[3]!.x, shape.top, shape.bottom - shape.top, SHADOW);
+  for (const thick of [4, 2] as const) {
+    for (let i = 0; i + 1 < points.length; i++) {
+      drawLine(fb, points[i]!.x, points[i]!.y, points[i + 1]!.x, points[i + 1]!.y, thick, thick === 4 ? PAPER : INK);
+    }
+  }
+
+  const selected = view.tab === ENVELOPE_TAB ? [0, 1, 1, 2][view.envField]! : -1;
+  for (const [handle, point] of [1, 2, 4].entries()) {
+    const { x, y } = points[point]!;
+    fb.rect(x - 3, y - 3, 7, 7, INK);
+    if (handle !== selected) fb.rect(x - 1, y - 1, 3, 3, PAPER);
   }
 }
 
@@ -110,6 +145,20 @@ function readout(view: EditorView): string {
       return value > 0 ? `${tab.label} = ${value} = ${barsText(value)}   SPEED FOLLOWS THE TEMPO` : `${tab.label} = OFF   OWN SPEED`;
     case "switch":
       return `${tab.label} = ${value ? "ON" : "OFF"}`;
+    case "envelope":
+      return ""; // drawn field by field: see drawEnvelopeReadout
+  }
+}
+
+/** The four envelope values in a row, the one UP/DN moves inverted. */
+function drawEnvelopeReadout(fb: Framebuffer, view: EditorView): void {
+  let col = 1;
+  for (const [i, field] of ENVELOPE_FIELDS.entries()) {
+    const value = field.read(view.params);
+    const text = `${field.label} ${field.time ? `${value.toFixed(3)}S` : `${Math.round(value * 100)}%`}`;
+    const selected = i === view.envField;
+    fb.text(col, 21, text, selected ? PAPER : INK, selected ? INK : undefined);
+    col += text.length + 2;
   }
 }
 
@@ -158,16 +207,18 @@ export function drawSampleEditor(fb: Framebuffer, view: EditorView): void {
   }
 
   // Row 21: readout and key hints
-  fb.text(1, 21, readout(view), INK);
-  const hint = "SPC:PLAY O:OPEN <>:SEL UP/DN:ADJ";
+  if (PARAM_TABS[view.tab]!.kind === "envelope") drawEnvelopeReadout(fb, view);
+  else fb.text(1, 21, readout(view), INK);
+  const hint = PARAM_TABS[view.tab]!.kind === "envelope" ? "N:VALUE UP/DN:ADJ" : "SPC:PLAY O:OPEN <>:SEL UP/DN:ADJ";
   fb.text(COLS - hint.length - 1, 21, hint, INK);
 
   // Rows 22-28: whole-sample overview
   const { y: ovY, h: ovH } = OVERVIEW;
   if (sample) {
-    drawWave(fb, sample, ovY, ovH);
+    drawWave(fb, sample, ovY, ovH, SHADOW); // dimmer than the main one, so the envelope stands out over it
     drawMarkers(fb, view, ovY + 1, ovH - 2, false);
     drawPlayheads(fb, playheads, ovY + 1, ovH - 2);
+    drawEnvelope(fb, view);
   }
   fb.frame(0, ovY, SCREEN_W, ovH, INK);
 

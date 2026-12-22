@@ -15,6 +15,8 @@ export interface EditorView {
   tab: number;
   /** The clock, for the status bar. */
   transport: Transport;
+  /** Index into ENVELOPE_FIELDS of the envelope value the ENV button moves. */
+  envField: number;
 }
 
 // The waveform is drawn one pixel column per step, inside a one-cell margin on each side.
@@ -71,6 +73,7 @@ export function markerRank(markerTab: number, selectedTab: number): number {
 export function tabLabel(tab: ParamTab, params: SamplerParams): string {
   if (tab.kind === "switch") return `LOOP:${params.loop ? "ON" : "--"}`;
   // Padded to a fixed width, like the loop button, so the buttons never move.
+  if (tab.kind === "envelope") return "ENV";
   if (tab.kind === "beats") return `BEATS:${(params.beats > 0 ? String(params.beats) : "--").padStart(4)}`;
   return tab.label;
 }
@@ -96,13 +99,80 @@ export function tabSpans(): TabSpan[] {
   return spans;
 }
 
+// The envelope is drawn over the overview waveform, one note long: time 0 is the start marker, and a pixel is
+// a fixed fraction of a second (the sample's length spread over the panel). The note is held for half of
+// start..end (or until the decay is over), then released: that "note off" is only where the drawing lets go.
+const ENV_MARGIN = 5;
+
+export interface EnvelopeShape {
+  /** The corners, in pixels: start, attack peak, end of decay, note off, end of release. */
+  points: { x: number; y: number }[];
+  /** Pixels at the top (level 1) and bottom (level 0) of the panel. */
+  top: number;
+  bottom: number;
+  /** x of time 0, pixels per second, and the time of the "note off". */
+  x0: number;
+  perSecond: number;
+  offTime: number;
+}
+
+export function envelopeShape(view: EditorView): EnvelopeShape | null {
+  if (!view.sample) return null;
+  const p = view.params;
+  const top = OVERVIEW.y + ENV_MARGIN;
+  const bottom = OVERVIEW.y + OVERVIEW.h - ENV_MARGIN;
+  const x0 = markerX(p.start);
+  const perSecond = (WAVE_W - 1) / view.sample.seconds;
+  const offTime = Math.max(p.attack + p.decay, 0.5 * (p.end - p.start) * view.sample.seconds);
+  const at = (seconds: number) => Math.min(WAVE_X + WAVE_W - 1, Math.round(x0 + seconds * perSecond));
+  const level = (value: number) => Math.round(bottom - value * (bottom - top));
+  return {
+    points: [
+      { x: x0, y: bottom },
+      { x: at(p.attack), y: top },
+      { x: at(p.attack + p.decay), y: level(p.sustain) },
+      { x: at(offTime), y: level(p.sustain) },
+      { x: at(offTime + p.release), y: bottom },
+    ],
+    top,
+    bottom,
+    x0,
+    perSecond,
+    offTime,
+  };
+}
+
+/** The envelope values a drag of one handle sets, from the pointer position (in screen pixels).
+    Handle 0 is the attack peak, 1 the end of the decay (its height is the sustain), 2 the end of the release. */
+export function envelopeFromPointer(view: EditorView, handle: number, x: number, y: number): { name: string; value: number }[] {
+  const shape = envelopeShape(view);
+  if (!shape) return [];
+  const seconds = (px: number) => Math.round(((px - shape.x0) / shape.perSecond) * 1000) / 1000;
+  const p = view.params;
+  switch (handle) {
+    case 0:
+      return [{ name: "attack", value: Math.max(0.001, seconds(x)) }];
+    case 1:
+      return [
+        { name: "decay", value: Math.max(0, Math.round((seconds(x) - p.attack) * 1000) / 1000) },
+        { name: "sustain", value: Math.round(Math.min(1, Math.max(0, (shape.bottom - y) / (shape.bottom - shape.top))) * 1000) / 1000 },
+      ];
+    default:
+      return [{ name: "release", value: Math.max(0.005, Math.round((seconds(x) - shape.offTime) * 1000) / 1000) }];
+  }
+}
+
 export type Hit =
+  /** `other` is a second handle sitting on the same spot (attack and decay overlap while the decay is 0). */
+  | { kind: "envelope"; handle: number; other?: number }
   | { kind: "tab"; tab: number }
   | { kind: "marker"; tab: number }
   | { kind: "transport" };
 
 /** How close, in screen pixels, the pointer must be to a marker's line to grab it. */
 const GRAB_DISTANCE = 4;
+/** The same for an envelope handle, in pixels each way. */
+const HANDLE_GRAB = 6;
 
 /** What is under the pointer, given a position in screen pixels (640x360). */
 export function hitTest(view: EditorView, x: number, y: number): Hit | null {
@@ -120,6 +190,21 @@ export function hitTest(view: EditorView, x: number, y: number): Hit | null {
 
   const inPanel = (p: { y: number; h: number }) => y >= p.y && y < p.y + p.h;
   if (!view.sample || !(inPanel(MAIN) || inPanel(OVERVIEW))) return null;
+
+  // The envelope's handles come first: they sit in the overview, on top of its markers.
+  const shape = inPanel(OVERVIEW) ? envelopeShape(view) : null;
+  if (shape) {
+    let nearest: { handle: number; distance: number } | null = null;
+    for (const [handle, point] of [1, 2, 4].entries()) {
+      const distance = Math.max(Math.abs(x - shape.points[point]!.x), Math.abs(y - shape.points[point]!.y));
+      if (distance <= HANDLE_GRAB && (!nearest || distance < nearest.distance)) nearest = { handle, distance };
+    }
+    if (nearest) {
+      const spot = shape.points[[1, 2, 4][nearest.handle]!]!;
+      const other = [1, 2, 4].findIndex((point, handle) => handle !== nearest.handle && Math.abs(shape.points[point]!.x - spot.x) <= 2 && Math.abs(shape.points[point]!.y - spot.y) <= 2);
+      return other >= 0 ? { kind: "envelope", handle: nearest.handle, other } : { kind: "envelope", handle: nearest.handle };
+    }
+  }
 
   // The closest marker wins; where two are equally close, the one drawn on top.
   let best: { tab: number; distance: number; rank: number } | null = null;

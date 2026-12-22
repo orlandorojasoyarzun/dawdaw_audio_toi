@@ -4,8 +4,9 @@ import { MAX_BARS, MAX_BPM, MAX_CLIPS, MAX_VOLUME_DB, MIN_BPM, MIN_VOLUME_DB, PA
 import { DEFAULT_GENERATOR, GENERATOR_FIELDS, nudge, nudgeSteps, randomCommand, type GeneratorSettings } from "./generator.ts";
 import { installKeyboard } from "./keyboard.ts";
 import { installMouse } from "./mouse.ts";
-import { DEFAULT_PARAMS, PARAM_TABS, stepCommand } from "./parameters.ts";
+import { DEFAULT_PARAMS, ENVELOPE_FIELDS, ENVELOPE_TAB, PARAM_TABS, stepCommand, stepEnvelope } from "./parameters.ts";
 import { Framebuffer } from "./screen/gfx.ts";
+import { envelopeFromPointer } from "./screen/layout.ts";
 import { VISIBLE_BARS, drawArrangement, stepAt } from "./screen/arrangement.ts";
 import { drawHelp } from "./screen/help.ts";
 import { MASTER, STRIPS, drawMixer } from "./screen/mixer.ts";
@@ -46,6 +47,7 @@ export function App() {
     let generator: GeneratorSettings = DEFAULT_GENERATOR;
     let generatorField = 0; // index into GENERATOR_FIELDS
     let tab = 0;
+    let envField = 0; // which envelope value the ENV button moves: index into ENVELOPE_FIELDS
     let track = 0; // the selected track, 0-based
     let view: "sample" | "arrangement" | "mixer" = "sample";
     // The faders as the engine last reported them, and the strip the mixer keys act on (the last one is the master).
@@ -99,6 +101,7 @@ export function App() {
       playheads: playheadsOf[track]!,
       tab,
       transport,
+      envField,
     });
 
     const fb = new Framebuffer();
@@ -339,6 +342,11 @@ export function App() {
       },
       duplicateClip,
       nextGeneratorField() {
+        if (view === "sample" && PARAM_TABS[tab]!.kind === "envelope") {
+          envField = (envField + 1) % ENVELOPE_FIELDS.length;
+          redraw();
+          return;
+        }
         if (view !== "arrangement") return;
         generatorField = (generatorField + 1) % GENERATOR_FIELDS.length;
         redraw();
@@ -385,6 +393,10 @@ export function App() {
         }
         // Positions are fractions of a file, so they mean nothing until one is loaded.
         if (!samples[track]) return;
+        if (PARAM_TABS[tab]!.kind === "envelope") {
+          engine.send(`track ${track} ${stepEnvelope(envField, paramsOf[track]!, direction, coarse)}`);
+          return;
+        }
         engine.send(`track ${track} ${stepCommand(PARAM_TABS[tab]!, paramsOf[track]!, direction, coarse)}`);
       },
       toggleView,
@@ -415,6 +427,14 @@ export function App() {
         engine.send(`track ${track} ${stepCommand(PARAM_TABS.find((t) => t.kind === "switch")!, paramsOf[track]!, 1, false)}`);
       },
       togglePlay: toggleAll,
+      setEnvelope(handle, x, y) {
+        if (!samples[track]) return;
+        selectTab(ENVELOPE_TAB); // the keyboard carries on from the handle just grabbed
+        envField = [0, 1, 3][handle]!;
+        for (const { name, value } of envelopeFromPointer(current(), handle, x, y)) {
+          engine.send(`track ${track} set ${name} ${value.toFixed(3)}`);
+        }
+      },
       setPosition(index, fraction) {
         if (!samples[track]) return;
         engine.send(`track ${track} set ${PARAM_TABS[index]!.engineName} ${fraction.toFixed(4)}`);

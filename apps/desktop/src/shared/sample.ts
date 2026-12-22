@@ -25,6 +25,11 @@ export interface SamplerParams {
   gainDb: number;
   /** How many beats start..end lasts; 0 = off, the sample keeps its own speed. */
   beats: number;
+  /** The volume envelope of every note: times in seconds, sustain a level from 0 to 1. */
+  attack: number;
+  decay: number;
+  sustain: number;
+  release: number;
 }
 
 /** The engine's clock, as it reports it. Bars and beats count from 1, in 4/4. */
