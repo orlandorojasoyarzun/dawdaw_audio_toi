@@ -266,6 +266,23 @@ export function App() {
       sendStep(cursor, step ? null : lastNote, step?.velocity);
       redraw();
     };
+    // Painting steps with the mouse: a press decides whether the drag switches steps on or off (the opposite of the
+    // step pressed), and every step the pointer crosses after that is set the same way.
+    let paint: { on: boolean; last: number } | null = null;
+    const paintTo = (index: number) => {
+      if (!paint) return;
+      const step = Math.min(index, shown().length - 1);
+      const from = paint.last;
+      paint.last = step;
+      // Steps skipped by a fast drag are painted too, so the line has no holes.
+      for (let i = Math.min(from, step); i <= Math.max(from, step); i++) {
+        const current = shown()[i];
+        if (paint.on && !current) sendStep(i, lastNote);
+        else if (!paint.on && current) sendStep(i, null);
+      }
+      cursor = step;
+      redraw();
+    };
     // Enter on the timeline: edit the clip under the cursor, or make a one-bar clip there and edit that.
     const enterClip = () => {
       if (!editing()) {
@@ -440,11 +457,21 @@ export function App() {
           return hit.kind === "fader";
         }
         const index = view === "arrangement" ? stepAt(x, y, shown().length) : null;
-        if (index !== null) toggleStep(index);
-        return false;
+        if (index === null || !editing()) return false; // no clip, no steps
+        focus = "steps"; // a click on a step also takes the keys there
+        paint = { on: !shown()[index], last: index };
+        paintTo(index);
+        return true;
       },
-      dragOther(_x, y) {
-        dragFader(y);
+      releaseOther() {
+        paint = null;
+        faderDrag = null;
+      },
+      dragOther(x, y) {
+        if (paint) {
+          const index = stepAt(x, y, shown().length, true);
+          if (index !== null) paintTo(index);
+        } else dragFader(y);
       },
       doubleClickOther(x, y) {
         if (view !== "mixer") return;

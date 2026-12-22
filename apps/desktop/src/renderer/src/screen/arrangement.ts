@@ -63,9 +63,9 @@ function stepBoxX(index: number): number {
   return (STEP_COL + index * STEP_COLS) * CELL_W - 3;
 }
 
-/** Which step box is under a point of the screen (in pixels), or null. */
-export function stepAt(x: number, y: number, length: number): number | null {
-  if (y < STEP_BOX_Y - 2 || y >= STEP_BOX_Y + STEP_BOX_H + 2) return null;
+/** Which step box is under a point of the screen (in pixels), or null. `anyRow` ignores the height: a drag keeps painting while the pointer wanders off the row. */
+export function stepAt(x: number, y: number, length: number, anyRow = false): number | null {
+  if (!anyRow && (y < STEP_BOX_Y - 2 || y >= STEP_BOX_Y + STEP_BOX_H + 2)) return null;
   for (let i = 0; i < length; i++) {
     if (x >= stepBoxX(i) - 1 && x < stepBoxX(i) + STEP_BOX_W + 1) return i;
   }

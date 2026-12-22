@@ -12,6 +12,8 @@ export interface MouseControls {
   pressOther(x: number, y: number): boolean;
   /** The pointer moved to a point while a drag that `pressOther` started is on. */
   dragOther(x: number, y: number): void;
+  /** The button was let go (or the drag was cancelled) after a drag that `pressOther` started. */
+  releaseOther(): void;
   /** A double click while the editor is not showing. */
   doubleClickOther(x: number, y: number): void;
   /** What is on screen right now, for working out what the pointer is over. */
@@ -135,6 +137,7 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
   const end = () => {
     dragging = null;
     draggingHandle = null;
+    if (draggingOther) controls.releaseOther();
     draggingOther = false;
   };
 
