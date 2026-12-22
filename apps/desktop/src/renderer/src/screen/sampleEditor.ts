@@ -1,5 +1,5 @@
 import type { LoadedSample } from "../../../shared/sample.ts";
-import { ENVELOPE_FIELDS, ENVELOPE_TAB, FILTER_FIELDS, FILTER_TAB, LFO_DIVISIONS, LFO_FIELDS, PARAM_TABS } from "../parameters.ts";
+import { ENVELOPE_FIELDS, ENVELOPE_TAB, ENV_FILTER_FIELDS, FILTER_FIELDS, FILTER_TAB, LFO_DIVISIONS, LFO_FIELDS, PARAM_TABS } from "../parameters.ts";
 import type { Framebuffer } from "./gfx.ts";
 import {
   type EditorView,
@@ -14,6 +14,9 @@ import {
   plotX,
   TAB_ROW,
   envelopeShape,
+  ADSR_PLOT,
+  ADSR_TARGET_BUTTONS,
+  adsrShape,
   filterGainDb,
   LFO_CYCLES_SHOWN,
   LFO_DEST_BUTTONS,
@@ -75,8 +78,8 @@ function drawLine(fb: Framebuffer, x0: number, y0: number, x1: number, y1: numbe
   }
 }
 
-/** The volume envelope of a note over the overview: a dark line with a light edge so it reads over the waveform.
-    The three corners that can be dragged get a square; the one the ENV button moves is solid. */
+/** The volume envelope of a note over the overview, in real time: a dark line with a light edge so it reads over the waveform,
+    or, `solid` off, a thin dotted line. It is only drawn: the envelope is edited on the big panel of the ENV tab. */
 function drawEnvelope(fb: Framebuffer, view: EditorView, solid = true): void {
   const shape = envelopeShape(view);
   if (!shape) return;
@@ -94,13 +97,6 @@ function drawEnvelope(fb: Framebuffer, view: EditorView, solid = true): void {
     for (let i = 0; i + 1 < points.length; i++) {
       drawLine(fb, points[i]!.x, points[i]!.y, points[i + 1]!.x, points[i + 1]!.y, thick, thick === 4 ? PAPER : INK);
     }
-  }
-
-  const selected = view.tab === ENVELOPE_TAB ? [0, 1, 1, 2][view.envField]! : -1;
-  for (const [handle, point] of [1, 2, 4].entries()) {
-    const { x, y } = points[point]!;
-    fb.rect(x - 3, y - 3, 7, 7, INK);
-    if (handle !== selected) fb.rect(x - 1, y - 1, 3, 3, PAPER);
   }
 }
 
@@ -158,6 +154,60 @@ function drawDisc(fb: Framebuffer, cx: number, cy: number, r: number, shade: Sha
   for (let dy = -r; dy <= r; dy++) {
     const inset = Math.max(0, cut - (r - Math.abs(dy)));
     fb.rect(cx - r + inset, cy + dy, 2 * (r - inset) + 1, 1, shade);
+  }
+}
+
+/** The envelope editor over the main panel of the ENV tab: the ADSR of the volume or of the filter, big, with a stretch of the
+    width for each stage (see adsrShape) and the three corners to drag. */
+function drawAdsrEditor(fb: Framebuffer, view: EditorView): void {
+  const { x: left, w, top, bottom } = ADSR_PLOT;
+  const shape = adsrShape(view);
+  const { points, filter, baseline } = shape;
+
+  for (const b of ADSR_TARGET_BUTTONS) fb.text(b.col, 2, b.label, b.filter === filter ? PAPER : INK, b.filter === filter ? INK : undefined);
+  fb.text(14, 2, filter ? "FILTER ENVELOPE: HOW MANY OCTAVES IT MOVES THE CUTOFF" : "VOLUME ENVELOPE", SHADOW);
+
+  fb.frame(left, top, w, bottom - top + 1, SHADOW);
+  if (filter) {
+    for (let octave = -6; octave <= 6; octave += 2) fb.dottedH(left, baseline - Math.round((octave / 8) * ((bottom - top) / 2)), w, octave === 0 ? SHADOW : GRID);
+    fb.text(1, Math.floor(top / CELL_H) + 1, "+8", SHADOW);
+    fb.text(1, Math.floor(baseline / CELL_H) - 1, "0", SHADOW);
+    fb.text(1, Math.floor(bottom / CELL_H) - 1, "-8", SHADOW);
+  } else {
+    for (const level of [0.25, 0.5, 0.75]) fb.dottedH(left, Math.round(bottom - level * (bottom - top)), w, GRID);
+    fb.text(1, Math.floor(top / CELL_H) + 1, "100%", SHADOW);
+    fb.text(1, Math.floor(bottom / CELL_H) - 1, "0", SHADOW);
+  }
+  // Where each stage ends, and where the note is let go (a made-up point: the real one depends on the step).
+  for (const [i, point] of [1, 2, 3].entries()) fb.dottedV(points[point]!.x, top + 1, bottom - top - 1, i === 2 ? SHADOW : GRID);
+
+  for (const thick of [4, 2] as const) {
+    for (let i = 0; i + 1 < points.length; i++) drawLine(fb, points[i]!.x, points[i]!.y, points[i + 1]!.x, points[i + 1]!.y, thick, thick === 4 ? PAPER : INK);
+  }
+
+  // The names of the stages, under each, and the corners to drag.
+  const names: [string, number, number][] = [["ATTACK", points[0]!.x, points[1]!.x], ["DECAY", points[1]!.x, points[2]!.x], ["SUSTAIN", points[2]!.x, points[3]!.x], ["RELEASE", points[3]!.x, points[4]!.x]];
+  for (const [name, from, to] of names) {
+    const text = to - from >= name.length * CELL_W - 8 ? name : name[0]!; // the whole name when it fits, else its first letter
+    fb.text(Math.max(0, Math.round(((from + to) / 2 - (text.length * CELL_W) / 2) / CELL_W)), 19, text, SHADOW);
+  }
+  const selected = filter ? [0, 0, 1, 1, 2][view.envField]! : [0, 1, 1, 2][view.envField]!;
+  for (const [handle, point] of [1, 2, 4].entries()) {
+    const { x, y } = points[point]!;
+    fb.rect(x - 4, y - 4, 9, 9, INK);
+    if (handle !== selected) fb.rect(x - 2, y - 2, 5, 5, PAPER);
+  }
+}
+
+/** The filter envelope's five values in a row (the amount, then attack, decay, sustain, release), the one UP/DN moves inverted. */
+function drawFilterEnvelopeReadout(fb: Framebuffer, view: EditorView): void {
+  let col = 1;
+  for (const [i, index] of ENV_FILTER_FIELDS.entries()) {
+    const field = FILTER_FIELDS[index]!;
+    const text = `${field.label}:${field.text(view.params)}`;
+    const selected = i === view.envField;
+    fb.text(col, 21, text, selected ? PAPER : INK, selected ? INK : undefined);
+    col += text.length + 3;
   }
 }
 
@@ -276,8 +326,8 @@ function drawFilterPlot(fb: Framebuffer, view: EditorView): void {
 }
 
 /** The filter's cutoff over the overview, as a curve in the cutoff's own scale (see filterShape). On the FLT tab it is the
-    solid one with its corners; from the other tabs it is only a dotted line, drawn while the filter is on. */
-function drawFilterCurve(fb: Framebuffer, view: EditorView, solid: boolean): void {
+    solid one with its corners to drag (`handles`); from the other tabs it is a solid line without them, or only a dotted line. */
+function drawFilterCurve(fb: Framebuffer, view: EditorView, solid: boolean, handles = true): void {
   const shape = filterShape(view);
   if (!shape) return;
   const { points } = shape;
@@ -293,6 +343,7 @@ function drawFilterCurve(fb: Framebuffer, view: EditorView, solid: boolean): voi
       drawLine(fb, points[i]!.x, points[i]!.y, points[i + 1]!.x, points[i + 1]!.y, thick, thick === 4 ? PAPER : INK);
     }
   }
+  if (!handles) return;
   const selected = FILTER_FIELDS[view.fltField]!.point;
   for (const point of [1, 2, 4]) {
     const { x, y } = points[point]!;
@@ -376,6 +427,8 @@ export function drawSampleEditor(fb: Framebuffer, view: EditorView): void {
     drawFilterPlot(fb, view);
   } else if (PARAM_TABS[view.tab]!.kind === "lfo") {
     drawLfoPanel(fb, view);
+  } else if (PARAM_TABS[view.tab]!.kind === "envelope") {
+    drawAdsrEditor(fb, view);
   } else {
     for (let col = 1; col < COLS - 8; col += 10) fb.dottedV(col * CELL_W, waveY + 1, waveH - 2, GRID);
     if (sample) {
@@ -401,7 +454,7 @@ export function drawSampleEditor(fb: Framebuffer, view: EditorView): void {
 
   // Row 21: readout and key hints
   const kind = PARAM_TABS[view.tab]!.kind;
-  if (kind === "envelope") drawEnvelopeReadout(fb, view);
+  if (kind === "envelope") (view.envTarget === 1 ? drawFilterEnvelopeReadout : drawEnvelopeReadout)(fb, view);
   else if (kind === "filter") drawFilterReadout(fb, view);
   else if (kind === "lfo") drawLfoReadout(fb, view);
   else fb.text(1, 21, readout(view), INK);
@@ -419,6 +472,9 @@ export function drawSampleEditor(fb: Framebuffer, view: EditorView): void {
     if (PARAM_TABS[view.tab]!.kind === "filter") {
       drawEnvelope(fb, view, false);
       drawFilterCurve(fb, view, true);
+    } else if (PARAM_TABS[view.tab]!.kind === "envelope" && view.envTarget === 1) {
+      drawEnvelope(fb, view, false);
+      drawFilterCurve(fb, view, true, false);
     } else {
       drawEnvelope(fb, view);
       if (params.filter !== 0) drawFilterCurve(fb, view, false);

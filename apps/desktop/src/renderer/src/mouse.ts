@@ -25,9 +25,13 @@ export interface MouseControls {
   togglePlay(): void;
   /** Moves a position marker (tab 0..3 of PARAM_TABS) to a 0..1 point in the file. */
   setPosition(tab: number, fraction: number): void;
-  /** A handle of the envelope (0 attack peak, 1 end of decay, 2 end of release) was grabbed or dragged to a screen point.
-      `filter` says it is the handle of the filter's curve (the FLT tab), not of the volume envelope. */
-  setEnvelope(handle: number, x: number, y: number, filter: boolean): void;
+  /** A handle of an envelope (0 attack peak, 1 end of decay, 2 end of release) was grabbed or dragged to a screen point.
+      `filter` says it belongs to the filter's envelope, not the volume's; `top` that it is on the editor of the ENV tab, not on
+      the curve over the overview. `grab` is where the pointer went down, given with the first call only: the handle then keeps
+      the distance it had from the pointer, so grabbing it a few pixels off its centre does not make it jump. */
+  setEnvelope(handle: number, x: number, y: number, filter: boolean, top: boolean, grab?: { x: number; y: number }): void;
+  /** A button of the ENV tab was clicked: edit the filter's envelope (true) or the volume's (false). */
+  setEnvTarget(filter: boolean): void;
   /** The circle of the filter plot was grabbed or dragged to a screen point: that is the cutoff and the resonance. */
   setCutoff(x: number, y: number): void;
   /** A type button of the filter was clicked: 0 off, 1 low pass, 2 high pass, 3 band pass. */
@@ -59,7 +63,7 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
   let draggingOther = false;
   let draggingCutoff: { lastX: number; lastY: number } | null = null;
   let draggingLfo: { what: "wave" | "rate"; lastX: number; lastY: number } | null = null;
-  let draggingHandle: { handle: number; filter: boolean; lastX: number; lastY: number; pending?: { other: number; fromX: number; fromY: number } } | null = null;
+  let draggingHandle: { handle: number; filter: boolean; top: boolean; press: { x: number; y: number }; first: boolean; lastX: number; lastY: number; pending?: { other: number; fromX: number; fromY: number } } | null = null;
 
   const drag = (x: number) => {
     if (!dragging) return;
@@ -89,7 +93,9 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
     if (px === draggingHandle.lastX && py === draggingHandle.lastY) return; // one command per pixel moved
     draggingHandle.lastX = px;
     draggingHandle.lastY = py;
-    controls.setEnvelope(draggingHandle.handle, px, py, draggingHandle.filter);
+    const grab = draggingHandle.first ? draggingHandle.press : undefined;
+    draggingHandle.first = false;
+    controls.setEnvelope(draggingHandle.handle, px, py, draggingHandle.filter, draggingHandle.top, grab);
   };
 
   const dragCutoff = (x: number, y: number) => {
@@ -140,6 +146,9 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
       case "filterType":
         controls.setFilterType(hit.type);
         break;
+      case "envTarget":
+        controls.setEnvTarget(hit.filter);
+        break;
       case "lfoButton":
         controls.setLfo(hit.name, hit.value);
         break;
@@ -150,7 +159,7 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
         dragLfo(x, y, true);
         break;
       case "envelope":
-        draggingHandle = { handle: hit.handle, filter: hit.filter === true, lastX: Number.NaN, lastY: Number.NaN };
+        draggingHandle = { handle: hit.handle, filter: hit.filter === true, top: hit.top === true, press: { x, y }, first: true, lastX: Number.NaN, lastY: Number.NaN };
         if (hit.other !== undefined) draggingHandle.pending = { other: hit.other, fromX: x, fromY: y };
         canvas.setPointerCapture(event.pointerId);
         if (!draggingHandle.pending) dragHandle(x, y);

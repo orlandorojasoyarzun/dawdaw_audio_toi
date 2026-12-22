@@ -1,7 +1,7 @@
 // Where things are on the editor screen. Drawing and mouse hit-testing both read this, so a
 // button or marker is clickable exactly where it is drawn. Pure data and functions, no DOM.
 import type { LoadedSample, SamplerParams, Transport } from "../../../shared/sample.ts";
-import { DEFAULT_PARAMS, effectiveLoop, FILTER_TAB, LFO_DIVISIONS, LFO_MAX_RATE, LFO_MIN_RATE, LFO_TAB, PARAM_TABS, type ParamTab } from "../parameters.ts";
+import { DEFAULT_PARAMS, effectiveLoop, ENVELOPE_TAB, FILTER_TAB, LFO_DIVISIONS, LFO_MAX_RATE, LFO_MIN_RATE, LFO_TAB, PARAM_TABS, type ParamTab } from "../parameters.ts";
 import { STATUS_ROW, TRANSPORT_COL, TRANSPORT_WIDTH } from "./status.ts";
 import { CELL_H, CELL_W, SCREEN_W } from "./theme.ts";
 
@@ -17,6 +17,8 @@ export interface EditorView {
   transport: Transport;
   /** Index into ENVELOPE_FIELDS of the envelope value the ENV button moves. */
   envField: number;
+  /** Which envelope the ENV tab edits: 0 the volume's, 1 the filter's. */
+  envTarget: number;
   /** Index into FILTER_FIELDS of the filter value the FLT button moves. */
   fltField: number;
   /** Index into LFO_FIELDS of the LFO value the LFO button moves. */
@@ -262,6 +264,111 @@ export const FILTER_TYPE_BUTTONS = [
 ] as const;
 const TYPE_BUTTON_ROW = 2;
 
+// The envelope editor, over the main panel of the ENV tab: the ADSR of the volume or of the filter (the buttons on its first row
+// pick which), drawn big. Time is not drawn to scale: every stage (attack, decay, release) gets its own stretch of the width,
+// on a curve that gives a millisecond and a second the same room to be dragged, and the held part in the middle has a fixed
+// width. Heights are the volume level, or, for the filter, how many octaves the cutoff is moved (up and down 8).
+export const ADSR_PLOT = { x: WAVE_X, w: WAVE_W, top: MAIN.y + CELL_H + 6, bottom: MAIN.y + MAIN.h - CELL_H - 2 };
+const ADSR_MARGIN = 14;
+const ADSR_STAGE_W = 160;
+const ADSR_HOLD_W = 100;
+const ADSR_T0 = 0.004; // below this a time barely moves the handle
+const ADSR_TMAX = 5;
+export const ADSR_TARGET_BUTTONS = [
+  { filter: false, label: "[AMP]", col: 1 },
+  { filter: true, label: "[FLT]", col: 7 },
+] as const;
+
+/** The width in pixels a stage of `seconds` gets, and the other way round. */
+export function adsrWidth(seconds: number): number {
+  return Math.round((ADSR_STAGE_W * Math.log10(1 + seconds / ADSR_T0)) / Math.log10(1 + ADSR_TMAX / ADSR_T0));
+}
+export function adsrSeconds(width: number): number {
+  const unit = Math.min(1, Math.max(0, width / ADSR_STAGE_W));
+  return ADSR_T0 * (10 ** (unit * Math.log10(1 + ADSR_TMAX / ADSR_T0)) - 1);
+}
+
+export interface AdsrShape {
+  /** The corners, in pixels: start, attack peak, end of decay, note off, end of release. */
+  points: { x: number; y: number }[];
+  top: number;
+  bottom: number;
+  /** The height of level 0 (volume), or of the cutoff itself (filter). */
+  baseline: number;
+  filter: boolean;
+}
+
+const MAX_FILTER_OCTAVES = 8;
+
+/** The heights the editor uses: a level 0..1 for the volume, octaves for the filter. */
+function adsrHeights(view: EditorView) {
+  const { top, bottom } = ADSR_PLOT;
+  const filter = view.envTarget === 1;
+  const centre = Math.round((top + bottom) / 2);
+  const half = (bottom - top) / 2;
+  return {
+    filter,
+    baseline: filter ? centre : bottom,
+    y: (value: number) => (filter ? Math.round(centre - (Math.min(MAX_FILTER_OCTAVES, Math.max(-MAX_FILTER_OCTAVES, value)) / MAX_FILTER_OCTAVES) * half) : Math.round(bottom - Math.min(1, Math.max(0, value)) * (bottom - top))),
+    /** The value under a screen height: the inverse of y. */
+    value: (py: number) => (filter ? ((centre - py) / half) * MAX_FILTER_OCTAVES : (bottom - py) / (bottom - top)),
+  };
+}
+
+export function adsrShape(view: EditorView): AdsrShape {
+  const p = view.params;
+  const { filter, baseline, y } = adsrHeights(view);
+  const attack = filter ? p.filterAttack : p.attack;
+  const decay = filter ? p.filterDecay : p.decay;
+  const sustain = filter ? p.filterSustain : p.sustain;
+  const release = filter ? p.filterRelease : p.release;
+  const peak = filter ? p.filterAmount : 1;
+  const x0 = ADSR_PLOT.x + ADSR_MARGIN;
+  const xPeak = x0 + adsrWidth(attack);
+  const xDecay = xPeak + adsrWidth(decay);
+  const xOff = xDecay + ADSR_HOLD_W;
+  const held = y(peak * sustain);
+  return {
+    points: [
+      { x: x0, y: baseline },
+      { x: xPeak, y: y(peak) },
+      { x: xDecay, y: held },
+      { x: xOff, y: held },
+      { x: xOff + adsrWidth(release), y: baseline },
+    ],
+    top: ADSR_PLOT.top,
+    bottom: ADSR_PLOT.bottom,
+    baseline,
+    filter,
+  };
+}
+
+/** The values a drag of one handle sets, from the pointer position (screen pixels). Handle 0 is the attack peak, 1 the end of the
+    decay (its height is the sustain), 2 the end of the release. On the filter's envelope the peak's height is also the amount. */
+export function adsrFromPointer(view: EditorView, handle: number, x: number, y: number): { name: string; value: number }[] {
+  const shape = adsrShape(view);
+  const { filter, value } = adsrHeights(view);
+  const p = view.params;
+  const round = (v: number) => Math.round(v * 1000) / 1000;
+  const prefix = (name: string) => (filter ? `filter${name[0]!.toUpperCase()}${name.slice(1)}` : name);
+  switch (handle) {
+    case 0: {
+      const out = [{ name: prefix("attack"), value: Math.max(0.001, round(adsrSeconds(x - shape.points[0]!.x))) }];
+      if (filter) out.push({ name: "filterAmount", value: Math.min(MAX_FILTER_OCTAVES, Math.max(-MAX_FILTER_OCTAVES, Math.round(value(y) * 100) / 100)) });
+      return out;
+    }
+    case 1: {
+      const out = [{ name: prefix("decay"), value: Math.max(0, round(adsrSeconds(x - shape.points[1]!.x))) }];
+      if (!filter) out.push({ name: "sustain", value: Math.min(1, Math.max(0, round(value(y)))) });
+      // The filter's sustain is a share of the amount, so with no amount there is nothing to say about it.
+      else if (Math.abs(p.filterAmount) >= 0.1) out.push({ name: "filterSustain", value: Math.min(1, Math.max(0, round(value(y) / p.filterAmount))) });
+      return out;
+    }
+    default:
+      return [{ name: prefix("release"), value: Math.max(0.005, round(adsrSeconds(x - shape.points[3]!.x))) }];
+  }
+}
+
 // The LFO panel, over the main panel of the LFO tab: buttons for the destination and the shape on the first row, for the
 // speed on the second (Hz, or the tempo and its divisions), and below them the wave itself, two cycles of it, as tall as
 // the amount. Dragging the wave up and down sets the amount, and sideways slides its phase.
@@ -391,29 +498,11 @@ export function filterFromPointer(view: EditorView, handle: number, x: number, y
   }
 }
 
-/** The envelope values a drag of one handle sets, from the pointer position (in screen pixels).
-    Handle 0 is the attack peak, 1 the end of the decay (its height is the sustain), 2 the end of the release. */
-export function envelopeFromPointer(view: EditorView, handle: number, x: number, y: number): { name: string; value: number }[] {
-  const shape = envelopeShape(view);
-  if (!shape) return [];
-  const seconds = (px: number) => Math.round(((px - shape.x0) / shape.perSecond) * 1000) / 1000;
-  const p = view.params;
-  switch (handle) {
-    case 0:
-      return [{ name: "attack", value: Math.max(0.001, seconds(x)) }];
-    case 1:
-      return [
-        { name: "decay", value: Math.max(0, Math.round((seconds(x) - p.attack) * 1000) / 1000) },
-        { name: "sustain", value: Math.round(Math.min(1, Math.max(0, (shape.bottom - y) / (shape.bottom - shape.top))) * 1000) / 1000 },
-      ];
-    default:
-      return [{ name: "release", value: Math.max(0.005, Math.round((seconds(x) - shape.offTime) * 1000) / 1000) }];
-  }
-}
-
 export type Hit =
   /** `other` is a second handle sitting on the same spot (attack and decay overlap while the decay is 0). */
-  | { kind: "envelope"; handle: number; other?: number; filter?: boolean }
+  | { kind: "envelope"; handle: number; other?: number; filter?: boolean; top?: boolean }
+  /** The ENV tab's buttons that pick which envelope is edited. */
+  | { kind: "envTarget"; filter: boolean }
   /** The filter plot (FLT tab): the circle, or anywhere in it, drags the cutoff and the resonance. */
   | { kind: "cutoff" }
   | { kind: "filterType"; type: number }
@@ -448,6 +537,23 @@ export function hitTest(view: EditorView, x: number, y: number): Hit | null {
   if (!view.sample || !(inPanel(MAIN) || inPanel(OVERVIEW))) return null;
 
   const filter = view.tab === FILTER_TAB;
+  // On the ENV tab the main panel is the envelope editor: the two buttons, and the three handles.
+  if (view.tab === ENVELOPE_TAB && inPanel(MAIN)) {
+    if (row === 2) {
+      const button = ADSR_TARGET_BUTTONS.find((b) => col >= b.col && col < b.col + b.label.length);
+      return button ? { kind: "envTarget", filter: button.filter } : null;
+    }
+    const editor = adsrShape(view);
+    let near: { handle: number; distance: number } | null = null;
+    for (const [handle, point] of [1, 2, 4].entries()) {
+      const distance = Math.max(Math.abs(x - editor.points[point]!.x), Math.abs(y - editor.points[point]!.y));
+      if (distance <= HANDLE_GRAB && (!near || distance < near.distance)) near = { handle, distance };
+    }
+    if (!near) return null;
+    const spot = editor.points[[1, 2, 4][near.handle]!]!;
+    const other = [1, 2, 4].findIndex((point, handle) => handle !== near!.handle && Math.abs(editor.points[point]!.x - spot.x) <= 3 && Math.abs(editor.points[point]!.y - spot.y) <= 3);
+    return other >= 0 ? { kind: "envelope", handle: near.handle, other, filter: editor.filter, top: true } : { kind: "envelope", handle: near.handle, filter: editor.filter, top: true };
+  }
   // On the LFO tab the main panel is the LFO's: its buttons, the rate slider or divisions, and the wave.
   if (view.tab === LFO_TAB && inPanel(MAIN)) {
     const within = (b: { col: number; label: string }) => col >= b.col && col < b.col + b.label.length;
@@ -478,7 +584,7 @@ export function hitTest(view: EditorView, x: number, y: number): Hit | null {
   }
 
   // The envelope's handles come first: they sit in the overview, on top of its markers. On the FLT tab they are the filter's.
-  const shape = inPanel(OVERVIEW) ? (filter ? filterShape(view) : envelopeShape(view)) : null;
+  const shape = inPanel(OVERVIEW) && filter ? filterShape(view) : null;
   if (shape) {
     let nearest: { handle: number; distance: number } | null = null;
     for (const [handle, point] of [1, 2, 4].entries()) {

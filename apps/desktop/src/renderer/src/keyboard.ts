@@ -31,6 +31,8 @@ export interface EditorControls {
   toggleStep(): void;
   /** L on the Arrangement screen: makes the selected step play the whole sample (a tie), or back to a normal note. */
   toggleTie(): void;
+  /** V on the Sample screen: the ENV tab edits the other envelope, the volume's or the filter's. */
+  toggleEnvTarget(): void;
   /** R on the Arrangement screen: fills the pattern of the selected track with random notes. */
   randomize(): void;
   /** N: picks the next setting of the random generator. */
@@ -163,6 +165,11 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
 
     if (event.code === "KeyR") {
       editor.randomize();
+      return;
+    }
+
+    if (event.code === "KeyV") {
+      editor.toggleEnvTarget();
       return;
     }
 

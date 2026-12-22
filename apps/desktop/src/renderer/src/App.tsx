@@ -4,9 +4,9 @@ import { MAX_BARS, MAX_BPM, MAX_CLIPS, MAX_VOLUME_DB, MIN_BPM, MIN_VOLUME_DB, PA
 import { DEFAULT_GENERATOR, GENERATOR_FIELDS, nudge, nudgeSteps, randomCommand, type GeneratorSettings } from "./generator.ts";
 import { installKeyboard } from "./keyboard.ts";
 import { installMouse } from "./mouse.ts";
-import { DEFAULT_PARAMS, ENVELOPE_FIELDS, ENVELOPE_TAB, FILTER_FIELDS, FILTER_TAB, LFO_FIELDS, LFO_TAB, PARAM_TABS, stepCommand, stepEnvelope, stepFilter, stepLfo } from "./parameters.ts";
+import { DEFAULT_PARAMS, ENVELOPE_FIELDS, ENVELOPE_TAB, ENV_FILTER_FIELDS, FILTER_FIELDS, FILTER_TAB, LFO_FIELDS, LFO_TAB, PARAM_TABS, stepCommand, stepEnvelope, stepFilter, stepLfo } from "./parameters.ts";
 import { Framebuffer } from "./screen/gfx.ts";
-import { LFO_CYCLES_SHOWN, LFO_PLOT, envelopeFromPointer, filterFromCircle, filterFromPointer, lfoAmountAtY, lfoRateAtX, lfoRing } from "./screen/layout.ts";
+import { LFO_CYCLES_SHOWN, LFO_PLOT, adsrFromPointer, adsrShape, filterFromCircle, filterFromPointer, filterShape, lfoAmountAtY, lfoRateAtX, lfoRing } from "./screen/layout.ts";
 import { VISIBLE_BARS, barAtX, clipHitAt, drawArrangement, stepAt, timelineAt } from "./screen/arrangement.ts";
 import { drawHelp } from "./screen/help.ts";
 import { MASTER, STRIPS, dbAtY, drawMixer, mixerHit } from "./screen/mixer.ts";
@@ -49,6 +49,8 @@ export function App() {
     let generatorField = 0; // index into GENERATOR_FIELDS
     let tab = 0;
     let envField = 0; // which envelope value the ENV button moves: index into ENVELOPE_FIELDS
+    let envTarget = 0; // what the ENV tab edits: 0 the volume's envelope, 1 the filter's
+    let grabOffset = { dx: 0, dy: 0 }; // how far the handle being dragged was from the pointer when it was grabbed
     let fltField = 0; // and which filter value the FLT button moves: index into FILTER_FIELDS
     let lfoField = 0; // and which LFO value the LFO button moves: index into LFO_FIELDS
     let lfoDrag = { x: 0, phase: 0, peak: 1 }; // where the wave was grabbed: its x, its phase then, and how high its highest point sits
@@ -107,6 +109,7 @@ export function App() {
       tab,
       transport,
       envField,
+      envTarget,
       fltField,
       lfoField,
     });
@@ -394,6 +397,12 @@ export function App() {
         else toggleStep();
       },
       toggleTie,
+      toggleEnvTarget() {
+        if (view !== "sample") return;
+        envTarget = envTarget === 1 ? 0 : 1;
+        envField = 0;
+        selectTab(ENVELOPE_TAB);
+      },
       randomize() {
         if (view === "arrangement" && focus === "steps" && editing()) engine.send(randomCommand(target(), generator));
       },
@@ -405,7 +414,7 @@ export function App() {
       duplicateClip,
       nextGeneratorField() {
         if (view === "sample" && PARAM_TABS[tab]!.kind === "envelope") {
-          envField = (envField + 1) % ENVELOPE_FIELDS.length;
+          envField = (envField + 1) % (envTarget === 1 ? ENV_FILTER_FIELDS.length : ENVELOPE_FIELDS.length);
           redraw();
           return;
         }
@@ -475,7 +484,8 @@ export function App() {
         // Positions are fractions of a file, so they mean nothing until one is loaded.
         if (!samples[track]) return;
         if (PARAM_TABS[tab]!.kind === "envelope") {
-          engine.send(`track ${track} ${stepEnvelope(envField, paramsOf[track]!, direction, coarse)}`);
+          const step = envTarget === 1 ? stepFilter(ENV_FILTER_FIELDS[envField]!, paramsOf[track]!, direction, coarse) : stepEnvelope(envField, paramsOf[track]!, direction, coarse);
+          engine.send(`track ${track} ${step}`);
           return;
         }
         if (PARAM_TABS[tab]!.kind === "filter") {
@@ -608,21 +618,39 @@ export function App() {
         engine.send(`track ${track} ${stepCommand(PARAM_TABS.find((t) => t.kind === "switch")!, paramsOf[track]!, 1, false)}`);
       },
       togglePlay: toggleAll,
-      setEnvelope(handle, x, y, filter) {
+      setEnvelope(handle, x, y, filter, top, grab) {
         if (!samples[track]) return;
-        if (filter) {
-          selectTab(FILTER_TAB); // the keyboard carries on from the handle just grabbed: the amount, the decay or the release
-          fltField = [3, 5, 7][handle]!;
-          for (const { name, value } of filterFromPointer(current(), handle, x, y)) {
-            engine.send(`track ${track} set ${name} ${name === "cutoff" ? value.toFixed(1) : value.toFixed(3)}`); // the engine's allow-list wants one decimal for Hz
-          }
+        const view = current();
+        // The handle keeps the distance it had from the pointer when it was grabbed: its value follows the pointer's movement,
+        // so grabbing it a few pixels off its centre does not make it jump.
+        if (grab) {
+          const corner = [1, 2, 4][handle]!;
+          const point = top ? adsrShape(view).points[corner]! : filterShape(view)!.points[corner]!;
+          grabOffset = { dx: point.x - grab.x, dy: point.y - grab.y };
+        }
+        const ax = x + grabOffset.dx;
+        const ay = y + grabOffset.dy;
+        const press = grab !== undefined; // the first call, at the press: nothing moves until the pointer does
+        if (top) {
+          // The editor of the ENV tab, for the volume's envelope or the filter's. The keyboard carries on from the handle just
+          // grabbed: the attack (the amount too, for the filter), the decay or the release.
+          selectTab(ENVELOPE_TAB);
+          envField = filter ? [1, 2, 4][handle]! : [0, 1, 3][handle]!;
+          if (press) return redraw();
+          for (const { name, value } of adsrFromPointer(view, handle, ax, ay)) engine.send(`track ${track} set ${name} ${value.toFixed(3)}`);
           return;
         }
-        selectTab(ENVELOPE_TAB); // the keyboard carries on from the handle just grabbed
-        envField = [0, 1, 3][handle]!;
-        for (const { name, value } of envelopeFromPointer(current(), handle, x, y)) {
-          engine.send(`track ${track} set ${name} ${value.toFixed(3)}`);
+        selectTab(FILTER_TAB); // the curve over the overview, on the FLT tab: the amount, the decay or the release
+        fltField = [3, 5, 7][handle]!;
+        if (press) return redraw();
+        for (const { name, value } of filterFromPointer(view, handle, ax, ay)) {
+          engine.send(`track ${track} set ${name} ${name === "cutoff" ? value.toFixed(1) : value.toFixed(3)}`); // the engine's allow-list wants one decimal for Hz
         }
+      },
+      setEnvTarget(filter) {
+        envTarget = filter ? 1 : 0;
+        envField = 0;
+        redraw();
       },
       setCutoff(x, y) {
         if (!samples[track]) return;

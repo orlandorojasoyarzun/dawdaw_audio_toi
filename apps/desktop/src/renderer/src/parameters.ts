@@ -75,6 +75,9 @@ export function stepEnvelope(field: number, params: SamplerParams, direction: 1 
   return `set ${f.engineName} ${Math.max(0, next).toFixed(3)}`;
 }
 
+/** Which of FILTER_FIELDS the ENV tab edits when it is on the filter's envelope: the amount, then attack, decay, sustain, release. */
+export const ENV_FILTER_FIELDS = [3, 4, 5, 6, 7] as const;
+
 export const FILTER_TYPES = ["OFF", "LP", "HP", "BP"] as const;
 
 /** The eight values of the filter, in the order N walks through them: the filter itself, then its own envelope. `text` is
