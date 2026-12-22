@@ -13,14 +13,12 @@ permissions:
   contents: read
 
 jobs:
+  # Typecheck and bundle are the same on every OS, so this runs on Linux: those runners are plentiful, while
+  # the macOS ones are scarce and jobs sometimes sit in the queue until they are cancelled. The engine, which
+  # really is per-platform, stays on macOS.
   desktop:
-    name: desktop (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Windows is on hold: add windows-latest back when its port resumes.
-        os: [macos-15]
+    name: desktop
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
