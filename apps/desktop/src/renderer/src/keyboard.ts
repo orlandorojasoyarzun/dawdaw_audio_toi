@@ -58,6 +58,8 @@ export interface EditorControls {
   toggleHelp(): void;
   /** True while the list of shortcuts covers the screen: then only closing it works. */
   helpOpen(): boolean;
+  /** Tab or the arrows while the list of shortcuts is open: shows its next page. */
+  turnHelpPage(): void;
   /** Cmd/Ctrl+S, +Shift+S and +O. */
   project(action: "save" | "saveAs" | "open" | "new"): void;
 }
@@ -95,7 +97,13 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
       if (!event.repeat) editor.toggleHelp();
       return;
     }
-    if (editor.helpOpen()) return; // the list covers the screen: nothing else may change what is behind it
+    if (editor.helpOpen()) {
+      if (event.code === "Tab" || event.code === "ArrowRight" || event.code === "ArrowLeft") {
+        event.preventDefault();
+        if (!event.repeat) editor.turnHelpPage();
+      }
+      return; // the list covers the screen: nothing else may change what is behind it
+    }
     if (event.code === "Escape") {
       event.preventDefault();
       if (!event.repeat) editor.escape();

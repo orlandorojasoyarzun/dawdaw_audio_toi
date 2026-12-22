@@ -70,6 +70,21 @@ export function timelineAt(x: number, y: number, scroll: number): { track: numbe
   return { track: row, bar: x < TIMELINE_X ? null : scroll + Math.floor((x - TIMELINE_X) / BAR_W) };
 }
 
+/** The bar a horizontal position is over; `scroll` is the first bar shown. May be outside the timeline. */
+export function barAtX(x: number, scroll: number): number {
+  return scroll + Math.floor((x - TIMELINE_X) / BAR_W);
+}
+
+/** The clip under a point of the screen, and whether the point is on its right edge (the grip that resizes it). */
+export function clipHitAt(x: number, y: number, scroll: number, clips: readonly (readonly Clip[])[]): { track: number; clip: Clip; edge: boolean } | null {
+  const spot = timelineAt(x, y, scroll);
+  if (!spot || spot.bar === null) return null;
+  const clip = clips[spot.track]!.find((c) => spot.bar! >= c.start && spot.bar! < c.start + c.bars);
+  if (!clip) return null;
+  const endX = TIMELINE_X + (clip.start + clip.bars - scroll) * BAR_W - 1;
+  return { track: spot.track, clip, edge: x >= endX - 4 };
+}
+
 /** Which step box is under a point of the screen (in pixels), or null. `anyRow` ignores the height: a drag keeps painting while the pointer wanders off the row. */
 export function stepAt(x: number, y: number, length: number, anyRow = false): number | null {
   if (!anyRow && (y < STEP_BOX_Y - 2 || y >= STEP_BOX_Y + STEP_BOX_H + 2)) return null;
@@ -151,7 +166,7 @@ function drawSequencer(fb: Framebuffer, view: ArrangementView): void {
     fb.text(1, PANEL_ROW + 8, "L/R:STEP ENTER:ON/OFF L:TIE SHIFT+UP/DN:NOTE +ALT:OCTAVE BKSP:CLEAR", SHADOW);
     fb.text(1, PANEL_ROW + 9, "N:SETTING ,/.:CHANGE (SHIFT = BIG STEP) R:RANDOM ESC:TIMELINE", SHADOW);
   } else {
-    fb.text(1, PANEL_ROW + 8, "TIMELINE  L/R:BAR UP/DN:TRACK ENTER:NEW CLIP / EDIT STEPS ,/.:SIZE", SHADOW);
+    fb.text(1, PANEL_ROW + 8, "TIMELINE  L/R:BAR UP/DN:TRACK ENTER:NEW CLIP / EDIT STEPS ,/.:SIZE N:SETTINGS", SHADOW);
     fb.text(1, PANEL_ROW + 9, "SHIFT+L/R:MOVE CLIP  CMD+D:DUPLICATE  BKSP:DELETE CLIP", SHADOW);
   }
 }

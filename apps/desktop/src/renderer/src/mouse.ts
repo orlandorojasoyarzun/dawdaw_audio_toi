@@ -14,6 +14,8 @@ export interface MouseControls {
   dragOther(x: number, y: number): void;
   /** The button was let go (or the drag was cancelled) after a drag that `pressOther` started. */
   releaseOther(): void;
+  /** The cursor shape for a point while the editor is not showing. */
+  cursorOther(x: number, y: number): string;
   /** A double click while the editor is not showing. */
   doubleClickOther(x: number, y: number): void;
   /** What is on screen right now, for working out what the pointer is over. */
@@ -114,11 +116,9 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
       return;
     }
     if (!controls.enabled()) {
-      canvas.style.cursor = "default";
-      if (draggingOther) {
-        const { x, y } = toScreen(event);
-        controls.dragOther(x, y);
-      }
+      const { x, y } = toScreen(event);
+      if (draggingOther) controls.dragOther(x, y);
+      else canvas.style.cursor = controls.cursorOther(x, y);
       return;
     }
     const { x, y } = toScreen(event);

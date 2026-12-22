@@ -6,8 +6,13 @@ type Section = readonly [title: string, entries: readonly Entry[]];
 
 const KEY_WIDTH = 12;
 
-/** The shortcut list, as two columns of sections. `mod` is the key that opens menus on this system: CMD or CTRL. */
-function columns(mod: string): readonly (readonly Section[])[] {
+/** Every page of the list, each as two columns of sections. `mod` is the key that opens menus on this system: CMD or CTRL. */
+function pages(mod: string): readonly { title: string; columns: readonly (readonly Section[])[] }[] {
+  return [{ title: " SHORTCUTS ", columns: keyboardColumns(mod) }, { title: " MOUSE ", columns: mouseColumns() }];
+}
+
+/** The keyboard page. */
+function keyboardColumns(mod: string): readonly (readonly Section[])[] {
   return [
     [
       [
@@ -50,6 +55,7 @@ function columns(mod: string): readonly (readonly Section[])[] {
           ["LEFT/RIGHT", "SELECT BUTTON"],
           ["UP/DOWN", "CHANGE VALUE"],
           ["SHIFT+UP/DN", "BIG STEP"],
+          ["N", "ENV: PICK VALUE"],
         ],
       ],
       [
@@ -70,12 +76,54 @@ function columns(mod: string): readonly (readonly Section[])[] {
           ["ESC", "BACK TO TIMELINE"],
           ["LEFT/RIGHT", "SELECT STEP"],
           ["ENTER", "STEP ON/OFF"],
-          ["L", "TIE: PLAY THE WHOLE SAMPLE"],
+          ["L", "TIE: WHOLE SAMPLE"],
           ["SHIFT+UP/DN", "NOTE (+ALT: OCTAVE)"],
           ["BACKSPACE", "CLEAR PATTERN"],
           ["N", "NEXT SETTING"],
           [", / .", "CHANGE SETTING"],
           ["R", "RANDOM NOTES"],
+        ],
+      ],
+    ],
+  ];
+}
+
+/** The mouse page. */
+function mouseColumns(): readonly (readonly Section[])[] {
+  return [
+    [
+      [
+        "SAMPLE SCREEN",
+        [
+          ["CLICK", "BUTTON / PLAY"],
+          ["DRAG", "S, E, L MARKERS"],
+          ["DRAG", "ENV POINTS (ENV)"],
+        ],
+      ],
+      [
+        "MIXER",
+        [
+          ["DRAG", "FADER: VOLUME"],
+          ["2X CLICK", "FADER: BACK TO 0 DB"],
+          ["CLICK", "MUTE / SOLO / CHANNEL"],
+        ],
+      ],
+    ],
+    [
+      [
+        "ARRANGEMENT: TIMELINE",
+        [
+          ["CLICK", "TRACK AND BAR"],
+          ["2X CLICK", "NEW CLIP / EDIT IT"],
+          ["DRAG", "CLIP: MOVE"],
+          ["DRAG EDGE", "CLIP: RESIZE"],
+        ],
+      ],
+      [
+        "ARRANGEMENT: STEPS",
+        [
+          ["CLICK", "STEP ON/OFF"],
+          ["DRAG", "PAINT ON/OFF"],
         ],
       ],
     ],
@@ -88,7 +136,7 @@ const WIDTH = 70; // in text columns
 const HEIGHT = 27; // in text rows
 
 /** A box over the whole screen with every shortcut. Any screen can draw it last. */
-export function drawHelp(fb: Framebuffer, mod: string): void {
+export function drawHelp(fb: Framebuffer, mod: string, page: number): void {
   const x = LEFT * CELL_W - 4;
   const y = TOP * CELL_H - 4;
   const w = WIDTH * CELL_W + 8;
@@ -97,11 +145,13 @@ export function drawHelp(fb: Framebuffer, mod: string): void {
   fb.frame(x, y, w, h, INK);
   fb.frame(x + 2, y + 2, w - 4, h - 4, SHADOW);
 
-  fb.text(LEFT + 1, TOP, " SHORTCUTS ", PAPER, INK);
-  const close = "? OR ESC: CLOSE";
+  const all = pages(mod);
+  const current = all[page % all.length]!;
+  fb.text(LEFT + 1, TOP, current.title, PAPER, INK);
+  const close = `TAB: PAGE ${(page % all.length) + 1}/${all.length}   ? OR ESC: CLOSE`;
   fb.text(LEFT + WIDTH - close.length - 1, TOP, close, SHADOW);
 
-  for (const [index, sections] of columns(mod).entries()) {
+  for (const [index, sections] of current.columns.entries()) {
     const col = LEFT + 2 + index * 35;
     let row = TOP + 2;
     for (const [title, entries] of sections) {

@@ -7,7 +7,7 @@ import { installMouse } from "./mouse.ts";
 import { DEFAULT_PARAMS, ENVELOPE_FIELDS, ENVELOPE_TAB, PARAM_TABS, stepCommand, stepEnvelope } from "./parameters.ts";
 import { Framebuffer } from "./screen/gfx.ts";
 import { envelopeFromPointer } from "./screen/layout.ts";
-import { VISIBLE_BARS, drawArrangement, stepAt, timelineAt } from "./screen/arrangement.ts";
+import { VISIBLE_BARS, barAtX, clipHitAt, drawArrangement, stepAt, timelineAt } from "./screen/arrangement.ts";
 import { drawHelp } from "./screen/help.ts";
 import { MASTER, STRIPS, dbAtY, drawMixer, mixerHit } from "./screen/mixer.ts";
 import { drawSampleEditor } from "./screen/sampleEditor.ts";
@@ -56,6 +56,7 @@ export function App() {
     let masterDb = 0;
     let strip = 0;
     let helpOpen = false;
+    let helpPage = 0;
     let noticeTimer: ReturnType<typeof setTimeout> | undefined;
     const notify = (text: string) => {
       setStatusNotice(text);
@@ -134,7 +135,7 @@ export function App() {
             generatorField,
           });
         }
-        if (helpOpen) drawHelp(fb, window.dawdaw.platform === "darwin" ? "CMD" : "CTRL");
+        if (helpOpen) drawHelp(fb, window.dawdaw.platform === "darwin" ? "CMD" : "CTRL", helpPage);
         fb.toRgba(image.data);
         ctx.putImageData(image, 0, 0);
       });
@@ -283,6 +284,26 @@ export function App() {
       cursor = step;
       redraw();
     };
+    // A clip being dragged with the mouse: its body moves it, its right edge resizes it. `last` is the start (or
+    // the length) last sent, so a drag sends one command per bar crossed; `refused` keeps the notice to one per drag.
+    let clipDrag: { slot: number; size: boolean; start: number; bars: number; grabBar: number; last: number; refused: boolean } | null = null;
+    const dragClip = (x: number) => {
+      if (!clipDrag) return;
+      const pointer = Math.min(MAX_BARS - 1, Math.max(0, barAtX(x, scroll)));
+      const next = clipDrag.size ? Math.max(1, pointer - clipDrag.start + 1) : clipDrag.start + pointer - clipDrag.grabBar;
+      if (next === clipDrag.last) return;
+      const ok = clipDrag.size ? fits(track, clipDrag.slot, clipDrag.start, next) : fits(track, clipDrag.slot, next, clipDrag.bars);
+      if (!ok) {
+        // It stays where it last fitted; say why, once.
+        if (!clipDrag.refused) place(track, clipDrag.slot, clipDrag.size ? clipDrag.start : next, clipDrag.size ? next : clipDrag.bars);
+        clipDrag.refused = true;
+        return;
+      }
+      clipDrag.last = next;
+      engine.send(`track ${track} clip ${clipDrag.slot} ${clipDrag.size ? "size" : "move"} ${next}`);
+      bar = pointer; // the cursor stays on the clip, under the pointer
+      redraw();
+    };
     // Enter on the timeline: edit the clip under the cursor, or make a one-bar clip there and edit that.
     const enterClip = () => {
       if (!editing()) {
@@ -374,6 +395,13 @@ export function App() {
           return;
         }
         if (view !== "arrangement") return;
+        // On the timeline , and . resize the clip, so the settings menu takes the keys over: N moves to the steps of
+        // the clip under the cursor (Esc comes back), where , and . change the setting that N picked.
+        if (focus === "timeline") {
+          if (!editing()) return notify("N NEEDS A CLIP: ENTER MAKES ONE");
+          focus = "steps";
+          cursor = Math.min(cursor, shown().length - 1);
+        }
         generatorField = (generatorField + 1) % GENERATOR_FIELDS.length;
         redraw();
       },
@@ -433,9 +461,14 @@ export function App() {
       toggleSolo,
       toggleHelp() {
         helpOpen = !helpOpen;
+        helpPage = 0;
         redraw();
       },
       helpOpen: () => helpOpen,
+      turnHelpPage() {
+        helpPage++;
+        redraw();
+      },
       project: (action) => void engine.runProject(action),
     });
 
@@ -467,7 +500,10 @@ export function App() {
             clampCursor();
             redraw();
           }
-          return false;
+          const grip = clipHitAt(x, y, scroll, clips.map((_, t) => clipsOf(t)));
+          if (!grip) return false;
+          clipDrag = { slot: grip.clip.slot, size: grip.edge, start: grip.clip.start, bars: grip.clip.bars, grabBar: barAtX(x, scroll), last: grip.edge ? grip.clip.bars : grip.clip.start, refused: false };
+          return true;
         }
         if (index === null || !editing()) return false; // no clip, no steps
         focus = "steps"; // a click on a step also takes the keys there
@@ -478,12 +514,21 @@ export function App() {
       releaseOther() {
         paint = null;
         faderDrag = null;
+        clipDrag = null;
       },
       dragOther(x, y) {
-        if (paint) {
+        if (clipDrag) dragClip(x);
+        else if (paint) {
           const index = stepAt(x, y, shown().length, true);
           if (index !== null) paintTo(index);
         } else dragFader(y);
+      },
+      cursorOther(x, y) {
+        if (view === "mixer") return mixerHit(x, y)?.kind === "fader" ? "ns-resize" : mixerHit(x, y)?.kind === "strip" ? "default" : "pointer";
+        if (view !== "arrangement") return "default";
+        const grip = clipHitAt(x, y, scroll, clips.map((_, t) => clipsOf(t)));
+        if (grip) return grip.edge ? "ew-resize" : "move";
+        return stepAt(x, y, shown().length) !== null && editing() ? "pointer" : "default";
       },
       doubleClickOther(x, y) {
         if (view === "arrangement") {
