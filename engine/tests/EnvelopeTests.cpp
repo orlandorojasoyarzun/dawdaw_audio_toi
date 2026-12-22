@@ -1,6 +1,8 @@
 // Offline checks of the volume envelope, sample by sample. No audio device, no window: `ctest` runs it.
 
 #include "../src/Envelope.h"
+#include "Check.h"
+#include "Tests.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
@@ -10,26 +12,6 @@
 
 namespace
 {
-int failures = 0;
-
-void report (const char* file, int line, const char* condition)
-{
-    ++failures;
-    std::printf ("  FAIL %s:%d  %s\n", file, line, condition);
-}
-
-// Every check says what it saw: the message is a printf format and its values.
-#define CHECK(condition, ...)                       \
-    do                                              \
-    {                                               \
-        if (! (condition))                          \
-        {                                           \
-            report (__FILE__, __LINE__, #condition); \
-            std::printf ("    " __VA_ARGS__);       \
-            std::printf ("\n");                     \
-        }                                           \
-    } while (false)
-
 constexpr double rate = 44100.0;
 constexpr int block = 512; // what the voice's blocks look like
 
@@ -324,7 +306,7 @@ void showWhatJuceAdsrDoes()
 }
 } // namespace
 
-int main()
+void runEnvelopeTests()
 {
     attackReachesFullLevelInTheAttackTime();
     decayFallsToSustainAndStaysThere();
@@ -338,10 +320,4 @@ int main()
     aNoteTakingOverAFadingVoiceDoesNotRestartAtZero();
     noteOffTwiceOrWithoutANoteIsHarmless();
     showWhatJuceAdsrDoes();
-
-    if (failures == 0)
-        std::printf ("ALL ENVELOPE CHECKS PASSED\n");
-    else
-        std::printf ("%d ENVELOPE CHECKS FAILED\n", failures);
-    return failures == 0 ? 0 : 1;
 }

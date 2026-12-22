@@ -4,6 +4,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include "Envelope.h"
+#include "Filter.h"
 #include "SampleParams.h"
 #include "TransportClock.h"
 
@@ -55,15 +56,22 @@ public:
         noteVelocity = velocity;
 
         adsr.setSampleRate (getSampleRate());
+        filterEnvelope.setSampleRate (getSampleRate());
+        filter.setSampleRate (getSampleRate());
+        filter.reset();
         applyEnvelope();
         adsr.noteOn();
+        filterEnvelope.noteOn();
         position.store (static_cast<float> (params.start.load()));
     }
 
     void stopNote (float, bool allowTailOff) override
     {
         if (allowTailOff)
+        {
             adsr.noteOff(); // fade out; renderNextBlock ends the voice when the fade is done
+            filterEnvelope.noteOff();
+        }
         else
             finish();
     }
@@ -111,6 +119,11 @@ public:
         const double pitchRatio = std::pow (2.0, (semitonesFromRoot + params.tune.load()) / 12.0) * baseRatio;
         const float blockGain = noteVelocity * juce::Decibels::decibelsToGain (params.gainDb.load());
 
+        const auto filterType = Filter::typeFromNumber (params.filterType.load());
+        const float cutoff = params.cutoff.load();
+        const float resonance = params.resonance.load();
+        const float filterAmount = params.filterAmount.load();
+
         const float* left = sample->data.getReadPointer (0);
         const float* right = sample->data.getNumChannels() > 1 ? sample->data.getReadPointer (1) : left;
         float* outLeft = output.getWritePointer (0, startSample);
@@ -124,9 +137,19 @@ public:
             const float fraction = static_cast<float> (sourcePosition - index);
             const float level = adsr.getNextSample() * blockGain;
 
-            outLeft[i] += (left[index] + (left[next] - left[index]) * fraction) * level;
+            // The filter's envelope runs all the time, so that turning the filter on mid-note finds it in the right place.
+            const float opening = filterEnvelope.getNextSample();
+            if ((i & (Filter::controlInterval - 1)) == 0)
+                filter.setTarget (filterType, cutoff, filterAmount * opening, resonance);
+
+            float sampleLeft = left[index] + (left[next] - left[index]) * fraction;
+            float sampleRight = right[index] + (right[next] - right[index]) * fraction;
+            sampleLeft = filter.process (sampleLeft, 0);
+            sampleRight = filter.process (sampleRight, 1);
+
+            outLeft[i] += sampleLeft * level;
             if (outRight != nullptr)
-                outRight[i] += (right[index] + (right[next] - right[index]) * fraction) * level;
+                outRight[i] += sampleRight * level;
 
             sourcePosition += pitchRatio;
 
@@ -164,6 +187,7 @@ private:
     {
         clearCurrentNote();
         adsr.reset();
+        filterEnvelope.reset();
         position.store (-1.0f);
     }
 
@@ -171,11 +195,14 @@ private:
     void applyEnvelope()
     {
         adsr.setParameters ({ params.attack.load(), params.decay.load(), params.sustain.load(), params.release.load() });
+        filterEnvelope.setParameters ({ params.filterAttack.load(), params.filterDecay.load(), params.filterSustain.load(), params.filterRelease.load() });
     }
 
     const SampleParams& params;
     const TransportClock& clock;
     Envelope adsr;
+    Envelope filterEnvelope;
+    Filter filter;
     double sourcePosition = 0.0;
     int semitonesFromRoot = 0;
     float noteVelocity = 1.0f;

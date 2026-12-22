@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <string>
 
 /** The knobs of the sampler. The command thread writes them, the audio thread reads them,
@@ -28,6 +29,18 @@ struct SampleParams
     std::atomic<float> decay { 0.0f };
     std::atomic<float> sustain { 1.0f };
     std::atomic<float> release { 0.08f };
+    // The filter of every note: a type (0 off, 1 low pass, 2 high pass, 3 band pass), a cutoff in Hz and a resonance 0..1.
+    // The filter has an envelope of its own, ADSR like the volume one, that moves the cutoff by `filterAmount` octaves
+    // at its full level (negative closes the filter instead). The defaults pluck: opens at the start of the note and
+    // falls back in a quarter of a second. Off (0) leaves the sound untouched.
+    std::atomic<int> filterType { 0 };
+    std::atomic<float> cutoff { 1000.0f };
+    std::atomic<float> resonance { 0.2f };
+    std::atomic<float> filterAmount { 0.0f };
+    std::atomic<float> filterAttack { 0.002f };
+    std::atomic<float> filterDecay { 0.25f };
+    std::atomic<float> filterSustain { 0.0f };
+    std::atomic<float> filterRelease { 0.1f };
 
     // Two points can never touch: a region of zero length would stop the loop or the note.
     static constexpr float minRegion = 0.0005f;
@@ -39,6 +52,9 @@ struct SampleParams
     static constexpr float minAttack = 0.001f;   // times below this click
     static constexpr float minRelease = 0.005f;
     static constexpr float maxEnvelopeSeconds = 5.0f;
+    static constexpr float minCutoff = 20.0f;
+    static constexpr float maxCutoff = 20000.0f;
+    static constexpr float maxFilterAmount = 8.0f; // octaves
 
     /** Sets one parameter by name. Returns an error message, or an empty string on success.
         `applied` is the value actually stored: out-of-range values are clamped, not rejected.
@@ -58,6 +74,21 @@ struct SampleParams
         if (name == "decay")          return store (decay, juce::jlimit (0.0f, maxEnvelopeSeconds, v), applied);
         if (name == "sustain")        return store (sustain, juce::jlimit (0.0f, 1.0f, v), applied);
         if (name == "release")        return store (release, juce::jlimit (minRelease, maxEnvelopeSeconds, v), applied);
+        if (name == "cutoff")         return store (cutoff, juce::jlimit (minCutoff, maxCutoff, v), applied);
+        if (name == "resonance")      return store (resonance, juce::jlimit (0.0f, 1.0f, v), applied);
+        if (name == "filterAmount")   return store (filterAmount, juce::jlimit (-maxFilterAmount, maxFilterAmount, v), applied);
+        if (name == "filterAttack")   return store (filterAttack, juce::jlimit (minAttack, maxEnvelopeSeconds, v), applied);
+        if (name == "filterDecay")    return store (filterDecay, juce::jlimit (0.0f, maxEnvelopeSeconds, v), applied);
+        if (name == "filterSustain")  return store (filterSustain, juce::jlimit (0.0f, 1.0f, v), applied);
+        if (name == "filterRelease")  return store (filterRelease, juce::jlimit (minRelease, maxEnvelopeSeconds, v), applied);
+
+        if (name == "filter")
+        {
+            const int type = juce::jlimit (0, 3, static_cast<int> (std::lround (v)));
+            filterType.store (type);
+            applied = type;
+            return {};
+        }
 
         if (name == "loop")
         {

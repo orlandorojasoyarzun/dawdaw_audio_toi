@@ -84,6 +84,8 @@ void printLoadedSample (int track, const Track::LoadedSample& loaded)
 // The current knob values, sent after every change and after every load so the UI can show them:
 //   params <track> <start> <end> <loopStart> <loopEnd> <loop 0|1> <tune in semitones> <gain in dB> <beats, 0 = off>
 //          <attack s> <decay s> <sustain 0..1> <release s>
+//          <filter 0 off|1 low pass|2 high pass|3 band pass> <cutoff Hz> <resonance 0..1> <filter amount in octaves>
+//          <filter attack s> <filter decay s> <filter sustain 0..1> <filter release s>
 void printParams (int track, const SampleParams& params)
 {
     std::ostringstream out;
@@ -92,7 +94,10 @@ void printParams (int track, const SampleParams& params)
         << params.loopStart.load() << ' ' << params.loopEnd.load() << ' '
         << (params.loop.load() ? 1 : 0) << ' '
         << std::setprecision (2) << params.tune.load() << ' ' << params.gainDb.load() << ' ' << params.beats.load()
-        << std::setprecision (3) << ' ' << params.attack.load() << ' ' << params.decay.load() << ' ' << params.sustain.load() << ' ' << params.release.load();
+        << std::setprecision (3) << ' ' << params.attack.load() << ' ' << params.decay.load() << ' ' << params.sustain.load() << ' ' << params.release.load()
+        << ' ' << params.filterType.load() << std::setprecision (1) << ' ' << params.cutoff.load()
+        << std::setprecision (3) << ' ' << params.resonance.load() << ' ' << params.filterAmount.load() << ' ' << params.filterAttack.load()
+        << ' ' << params.filterDecay.load() << ' ' << params.filterSustain.load() << ' ' << params.filterRelease.load();
     emit (out.str());
 }
 
@@ -274,6 +279,9 @@ private:
 //   track <n> unload                                        empty the track (answers "unloaded <n>")
 //   track <n> set <start|end|loopStart|loopEnd|tune|gain|loop|beats|attack|decay|sustain|release> <number>
 //        attack, decay and release are seconds (up to 5), sustain a level from 0 to 1: the volume envelope of every note
+//   track <n> set <filter|cutoff|resonance|filterAmount|filterAttack|filterDecay|filterSustain|filterRelease> <number>
+//        filter: 0 off, 1 low pass, 2 high pass, 3 band pass; cutoff in Hz (20 to 20000); resonance 0 to 1;
+//        filterAmount: how many octaves the filter's own ADSR (the filter* times and level) moves the cutoff, -8 to 8
 //        positions are 0..1 of the file, tune is in semitones, gain in dB, loop is 0 or 1,
 //        beats is how many beats start..end lasts (0 = off: the sample keeps its own speed)
 //   track <n> step <0-15> <note 0-127> [velocity 1-127] [tie]   turn a step of the pattern on (or change it);
