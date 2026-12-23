@@ -154,6 +154,7 @@ export function App() {
             track,
             names: samples.map((sample) => sample?.name ?? null),
             muted: channels.map((channel) => channel.muted),
+            solo: channels.map((channel) => channel.solo),
             transport,
             pattern: shown(),
             clips: clips.map((_, t) => clipsOf(t)),
