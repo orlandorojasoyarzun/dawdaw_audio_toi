@@ -181,6 +181,22 @@ void modulationIsInOctaves()
     CHECK (gainWithOctaves (100.0f, -8.0f, 3000.0f) < 0.01f, "shut: %f", gainWithOctaves (100.0f, -8.0f, 3000.0f));
 }
 
+void currentHzIsWhereTheCutoffIs()
+{
+    std::printf ("current cutoff\n");
+    Filter f;
+    f.setSampleRate (rate);
+    f.reset();
+    f.setTarget (Filter::Type::lowPass, 1000.0f, 0.0f, 0.2f);
+    CHECK (std::abs (f.currentHz() - 1000.0f) < 1.0f, "the knob alone: %f", f.currentHz());
+    f.setTarget (Filter::Type::lowPass, 1000.0f, 1.0f, 0.2f);
+    CHECK (std::abs (f.currentHz() - 2000.0f) < 2.0f, "+1 octave from the envelope or the LFO: %f", f.currentHz());
+    f.setTarget (Filter::Type::lowPass, 1000.0f, -2.0f, 0.2f);
+    CHECK (std::abs (f.currentHz() - 250.0f) < 1.0f, "-2 octaves: %f", f.currentHz());
+    f.setTarget (Filter::Type::lowPass, 1000.0f, 20.0f, 0.2f);
+    CHECK (f.currentHz() <= 20000.0f, "held to the top: %f", f.currentHz());
+}
+
 void aKnobJumpDoesNotClick()
 {
     std::printf ("cutoff jump\n");
@@ -260,6 +276,7 @@ void runFilterTests()
     staysFiniteWhateverItIsToldAndFed();
     cutoffAboveNyquistIsHeldBack();
     modulationIsInOctaves();
+    currentHzIsWhereTheCutoffIs();
     aKnobJumpDoesNotClick();
     aNewNoteStartsFromItsOwnCutoff();
     channelsDoNotLeakIntoEachOther();

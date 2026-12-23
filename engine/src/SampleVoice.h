@@ -159,6 +159,7 @@ public:
             {
                 const float lfoOctaves = lfoDest == 1 ? wave * Lfo::cutoffOctaves (lfoAmount) : 0.0f;
                 filter.setTarget (filterType, cutoff, filterAmount * opening + lfoOctaves, resonance);
+                liveCutoff.store (filterType == Filter::Type::off ? -1.0f : filter.currentHz()); // for the screen: see liveCutoffHz
 
                 if (lfoDest == 2)
                     pitchRatio = std::pow (2.0, (semitones + wave * Lfo::pitchSemitones (lfoAmount)) / 12.0) * baseRatio;
@@ -200,6 +201,10 @@ public:
 
     // The loop region has a positive length: SampleParams keeps start < end and loopStart < loopEnd.
 
+    /** The cutoff of the filter right now, in Hz, with the envelope and the LFO in it; -1 when the voice is not playing or has no
+        filter. Safe to read from any thread. */
+    float liveCutoffHz() const { return liveCutoff.load(); }
+
     /** How far through the file this voice is, 0..1, or -1 when it is not playing.
         Safe to read from any thread. */
     float playbackPosition() const { return position.load(); }
@@ -211,6 +216,7 @@ private:
         adsr.reset();
         filterEnvelope.reset();
         position.store (-1.0f);
+        liveCutoff.store (-1.0f);
     }
 
     // Turning an envelope knob is heard by the notes that are already sounding, too.
@@ -231,4 +237,5 @@ private:
     int semitonesFromRoot = 0;
     float noteVelocity = 1.0f;
     std::atomic<float> position { -1.0f };
+    std::atomic<float> liveCutoff { -1.0f };
 };

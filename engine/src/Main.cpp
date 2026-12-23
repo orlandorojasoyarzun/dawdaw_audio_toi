@@ -181,6 +181,9 @@ bool readOptionalInt (std::istringstream& in, int& value)
 
 // Tells the UI where each sounding note is in its sample, about 50 times a second:
 //   playhead <track> <count> <position 0..1 for each sounding voice>
+// Also sent from here, while a track has a voice with its filter on:
+//   livecutoff <track> <count> <the filter's cutoff in Hz for each such voice, with the envelope and the LFO in it>
+// with one line of count 0 when the last one stops, like the playheads. The UI draws a ring moving along the filter's curve.
 // Also sent from here, while enabled: the meters, "levels <dB of each track> <dB of the master>", whole dB, -60 = silence.
 // One extra line with count 0 is sent when a track's last voice stops, so the UI can clear its cursors.
 // Off until asked with "playhead on": 50 lines a second would bury the prompt of anyone typing by hand.
@@ -200,6 +203,7 @@ public:
     void run() override
     {
         std::array<bool, Mixer::numTracks> wasSounding {};
+        std::array<bool, Mixer::numTracks> hadCutoffs {};
         std::string lastTransport;
         std::array<float, Mixer::numTracks + 1> levels {};
         levels.fill (minLevelDb);
@@ -210,6 +214,7 @@ public:
             if (! enabled.load())
             {
                 wasSounding.fill (false);
+                hadCutoffs.fill (false);
                 wait (20);
                 continue;
             }
@@ -229,6 +234,18 @@ public:
                 }
 
                 was = ! positions.empty();
+
+                const auto cutoffs = mixer.track (t).liveCutoffs();
+                auto& had = hadCutoffs[static_cast<size_t> (t)];
+                if (! cutoffs.empty() || had)
+                {
+                    std::ostringstream line;
+                    line << "livecutoff " << t << ' ' << cutoffs.size() << std::fixed << std::setprecision (1);
+                    for (const float hz : cutoffs)
+                        line << ' ' << hz;
+                    emit (line.str());
+                }
+                had = ! cutoffs.empty();
             }
 
             // The meters: the loudest point of each track since the last look, in dB, falling 1 dB per look

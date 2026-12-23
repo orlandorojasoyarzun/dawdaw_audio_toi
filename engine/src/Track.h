@@ -116,6 +116,17 @@ public:
         return positions;
     }
 
+    /** The cutoff of the filter, in Hz, of every sounding voice that has one on: envelope and LFO included. For the UI, like playbackPositions. */
+    std::vector<float> liveCutoffs() const
+    {
+        std::vector<float> cutoffs;
+        for (int i = 0; i < synth.getNumVoices(); ++i)
+            if (auto* voice = dynamic_cast<SampleVoice*> (synth.getVoice (i)))
+                if (const float hz = voice->liveCutoffHz(); hz > 0.0f)
+                    cutoffs.push_back (hz);
+        return cutoffs;
+    }
+
     /** The steps this track plays by itself while the transport runs. */
     Pattern& pattern() { return steps; }
     const Pattern& pattern() const { return steps; }

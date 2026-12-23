@@ -62,6 +62,7 @@ public:
         // The highest cutoff that still means something: near half the sample rate the filter stops being one.
         const float top = std::min (maxCutoff, 0.45f * static_cast<float> (sampleRate));
         const float played = std::clamp (knob + octaves, std::log2 (minCutoff), std::log2 (top));
+        playedLog = played;
 
         // Resonance 0 is the flat Butterworth response (Q 0.707); 1 is a strong peak (Q about 20).
         const float q = 0.7071f * std::pow (28.0f, std::clamp (resonance, 0.0f, 1.0f));
@@ -71,6 +72,9 @@ public:
         a2 = g * a1;
         a3 = g * a2;
     }
+
+    /** The cutoff the filter is using now, in Hz: the knob's, with the envelope and the LFO added, and held to what still works. */
+    float currentHz() const noexcept { return std::exp2 (playedLog); }
 
     /** One sample of one channel (0 or 1). */
     float process (float input, int channel) noexcept
@@ -103,6 +107,7 @@ private:
     Type type = Type::off;
     bool arrived = false;
     float knob = 10.0f; // log2 of the knob's cutoff in Hz, smoothed
+    float playedLog = 10.0f; // log2 of the cutoff in use: the knob plus what the envelope and the LFO add
     float k = 1.4142f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
     ChannelState state[2];
 };
