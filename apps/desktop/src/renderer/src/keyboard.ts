@@ -1,23 +1,6 @@
-type Engine = Window["dawdaw"]["engine"];
+import { PIANO_KEYS } from "./screen/piano.ts";
 
-// Computer keyboard as a piano, Ableton style: the home row is the white keys,
-// the row above is the black keys. A is middle C.
-const BASE_NOTE = 60;
-const PIANO_KEYS = new Map<string, number>([
-  ["KeyA", 0], // C
-  ["KeyW", 1], // C#
-  ["KeyS", 2], // D
-  ["KeyE", 3], // D#
-  ["KeyD", 4], // E
-  ["KeyF", 5], // F
-  ["KeyT", 6], // F#
-  ["KeyG", 7], // G
-  ["KeyY", 8], // G#
-  ["KeyH", 9], // A
-  ["KeyU", 10], // A#
-  ["KeyJ", 11], // B
-  ["KeyK", 12], // C
-]);
+type Engine = Window["dawdaw"]["engine"];
 
 /** What the keys that are not piano keys can ask of the screen. */
 export interface EditorControls {
@@ -62,6 +45,16 @@ export interface EditorControls {
   helpOpen(): boolean;
   /** Tab or the arrows while the list of shortcuts is open: shows its next page. */
   turnHelpPage(): void;
+  /** P: shows or hides the piano keyboard. */
+  togglePiano(): void;
+  /** True while the piano covers the screen: then only the piano keys, the octave and the transport work. */
+  pianoOpen(): boolean;
+  /** The note the lowest piano key plays: a C that moves by octaves. */
+  pianoBase(): number;
+  /** Up and down in the piano: moves the keyboard an octave. */
+  shiftOctave(direction: 1 | -1): void;
+  /** A note started (true) or stopped (false) from the computer keyboard, so the drawn piano can show it. */
+  noteHeld(note: number, on: boolean): void;
   /** Cmd/Ctrl+S, +Shift+S and +O. */
   project(action: "save" | "saveAs" | "open" | "new"): void;
 }
@@ -73,7 +66,10 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
   const held = new Map<string, { note: number; track: number }>();
 
   const releaseAll = () => {
-    for (const { note, track } of held.values()) engine.send(`track ${track} noteOff ${note}`);
+    for (const { note, track } of held.values()) {
+      engine.send(`track ${track} noteOff ${note}`);
+      editor.noteHeld(note, false);
+    }
     held.clear();
   };
 
@@ -105,6 +101,27 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
         if (!event.repeat) editor.turnHelpPage();
       }
       return; // the list covers the screen: nothing else may change what is behind it
+    }
+    if (event.code === "KeyP" && !event.altKey) {
+      event.preventDefault();
+      if (!event.repeat) editor.togglePiano();
+      return;
+    }
+    if (editor.pianoOpen()) {
+      // The piano covers the screen: it takes the piano keys, the octave, the transport and the tempo, and nothing else.
+      if (event.code === "Escape") {
+        event.preventDefault();
+        if (!event.repeat) editor.togglePiano();
+      } else if (event.code === "ArrowUp" || event.code === "ArrowDown") {
+        event.preventDefault();
+        if (!event.repeat) editor.shiftOctave(event.code === "ArrowUp" ? 1 : -1);
+      } else if (event.code === "Space") {
+        event.preventDefault();
+        if (!event.repeat) editor.togglePlay(event.shiftKey);
+      } else if (!event.altKey && !event.repeat) {
+        playKey(event);
+      }
+      return;
     }
     if (event.code === "Escape") {
       event.preventDefault();
@@ -205,13 +222,18 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
       return;
     }
 
+    playKey(event);
+  };
+
+  const playKey = (event: KeyboardEvent) => {
     const offset = PIANO_KEYS.get(event.code);
     if (offset === undefined || held.has(event.code)) return;
 
-    const note = BASE_NOTE + offset;
+    const note = editor.pianoBase() + offset;
     const track = editor.track();
     held.set(event.code, { note, track });
     engine.send(`track ${track} noteOn ${note}`);
+    editor.noteHeld(note, true);
   };
 
   const release = (event: KeyboardEvent) => {
@@ -220,6 +242,7 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
 
     held.delete(event.code);
     engine.send(`track ${key.track} noteOff ${key.note}`);
+    editor.noteHeld(key.note, false);
   };
 
   addEventListener("keydown", press);

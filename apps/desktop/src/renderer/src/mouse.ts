@@ -8,6 +8,16 @@ export interface MouseControls {
   enabled(): boolean;
   /** True while something covers the screen (the shortcut list): the mouse does nothing then. */
   blocked(): boolean;
+  /** True while the piano covers the screen: the mouse plays its keys and does nothing else. */
+  modal(): boolean;
+  /** A press while the piano shows, at a point of the 640x360 screen. Returns true when it starts a note, so the drag that follows can slide to others. */
+  pressModal(x: number, y: number): boolean;
+  /** The pointer moved to a point while a note of the piano is held. */
+  dragModal(x: number, y: number): void;
+  /** The button was let go after a note of the piano. */
+  releaseModal(): void;
+  /** The cursor shape for a point while the piano shows. */
+  cursorModal(x: number, y: number): string;
   /** A press while the editor is not showing, at a point of the 640x360 screen. Returns true when it starts a drag. */
   pressOther(x: number, y: number): boolean;
   /** The pointer moved to a point while a drag that `pressOther` started is on. */
@@ -61,6 +71,7 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
   // `pending` is set when two handles share a spot: the first movement of a few pixels decides which one was meant
   // (mostly sideways moves the first, mostly up or down the second).
   let draggingOther = false;
+  let draggingModal = false;
   let draggingCutoff: { lastX: number; lastY: number } | null = null;
   let draggingLfo: { what: "wave" | "rate"; lastX: number; lastY: number } | null = null;
   let draggingHandle: { handle: number; filter: boolean; top: boolean; press: { x: number; y: number }; first: boolean; lastX: number; lastY: number; pending?: { other: number; fromX: number; fromY: number } } | null = null;
@@ -122,6 +133,11 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
   const down = (event: PointerEvent) => {
     if (event.button !== 0 || controls.blocked()) return;
     const { x, y } = toScreen(event);
+    if (controls.modal()) {
+      draggingModal = controls.pressModal(x, y);
+      if (draggingModal) canvas.setPointerCapture(event.pointerId);
+      return;
+    }
     if (!controls.enabled()) {
       draggingOther = controls.pressOther(x, y);
       if (draggingOther) canvas.setPointerCapture(event.pointerId);
@@ -178,6 +194,12 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
       canvas.style.cursor = "default";
       return;
     }
+    if (controls.modal()) {
+      const { x, y } = toScreen(event);
+      if (draggingModal) controls.dragModal(x, y);
+      else canvas.style.cursor = controls.cursorModal(x, y);
+      return;
+    }
     if (!controls.enabled()) {
       const { x, y } = toScreen(event);
       if (draggingOther) controls.dragOther(x, y);
@@ -212,10 +234,12 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
     draggingLfo = null;
     if (draggingOther) controls.releaseOther();
     draggingOther = false;
+    if (draggingModal) controls.releaseModal();
+    draggingModal = false;
   };
 
   const doubleClick = (event: MouseEvent) => {
-    if (event.button !== 0 || controls.blocked() || controls.enabled()) return;
+    if (event.button !== 0 || controls.blocked() || controls.modal() || controls.enabled()) return;
     const box = canvas.getBoundingClientRect();
     controls.doubleClickOther(((event.clientX - box.left) * SCREEN_W) / box.width, ((event.clientY - box.top) * SCREEN_H) / box.height);
   };

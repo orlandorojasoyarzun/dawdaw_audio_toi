@@ -9,6 +9,7 @@ import { Framebuffer } from "./screen/gfx.ts";
 import { LFO_PLOT, adsrFromPointer, adsrShape, filterFromCircle, filterFromPointer, filterShape, lfoAmountAtY, lfoCyclesShown, lfoRateAtX, lfoRing } from "./screen/layout.ts";
 import { VISIBLE_BARS, barAtX, clipHitAt, drawArrangement, stepAt, timelineAt } from "./screen/arrangement.ts";
 import { drawHelp } from "./screen/help.ts";
+import { drawPiano, MIDDLE_C, PIANO_HIGHEST_BASE, PIANO_LOWEST_BASE, pianoKeyAt } from "./screen/piano.ts";
 import { MASTER, STRIPS, dbAtY, drawMixer, mixerHit } from "./screen/mixer.ts";
 import { drawSampleEditor } from "./screen/sampleEditor.ts";
 import { setStatusNotice } from "./screen/status.ts";
@@ -64,6 +65,18 @@ export function App() {
     let strip = 0;
     let helpOpen = false;
     let helpPage = 0;
+    // The piano box: whether it covers the screen, the note of its lowest C, how many sources hold each note now (the computer
+    // keyboard and the mouse can play the same one), and the note the mouse holds with the track it was sent to.
+    let pianoOpen = false;
+    let pianoBase = MIDDLE_C;
+    const heldNotes = new Map<number, number>();
+    let mouseNote: { note: number; track: number } | null = null;
+    const noteHeld = (note: number, on: boolean) => {
+      const count = (heldNotes.get(note) ?? 0) + (on ? 1 : -1);
+      if (count > 0) heldNotes.set(note, count);
+      else heldNotes.delete(note);
+      redraw();
+    };
     let noticeTimer: ReturnType<typeof setTimeout> | undefined;
     const notify = (text: string) => {
       setStatusNotice(text);
@@ -146,6 +159,7 @@ export function App() {
             generatorField,
           });
         }
+        if (pianoOpen) drawPiano(fb, { track, sample: samples[track]?.name ?? null, base: pianoBase, held: new Set(heldNotes.keys()) });
         if (helpOpen) drawHelp(fb, window.dawdaw.platform === "darwin" ? "CMD" : "CTRL", helpPage);
         fb.toRgba(image.data);
         ctx.putImageData(image, 0, 0);
@@ -518,6 +532,17 @@ export function App() {
         redraw();
       },
       helpOpen: () => helpOpen,
+      togglePiano() {
+        pianoOpen = !pianoOpen;
+        redraw();
+      },
+      pianoOpen: () => pianoOpen,
+      pianoBase: () => pianoBase,
+      shiftOctave(direction) {
+        pianoBase = Math.min(PIANO_HIGHEST_BASE, Math.max(PIANO_LOWEST_BASE, pianoBase + direction * 12));
+        redraw();
+      },
+      noteHeld,
       turnHelpPage() {
         helpPage++;
         redraw();
@@ -528,6 +553,31 @@ export function App() {
     const stopMouse = installMouse(canvas, {
       enabled: () => view === "sample",
       blocked: () => helpOpen,
+      modal: () => pianoOpen,
+      pressModal(x, y) {
+        const note = pianoKeyAt(x, y, pianoBase);
+        if (note === null) return false;
+        mouseNote = { note, track };
+        engine.send(`track ${track} noteOn ${note}`);
+        noteHeld(note, true);
+        return true;
+      },
+      dragModal(x, y) {
+        const note = pianoKeyAt(x, y, pianoBase);
+        if (!mouseNote || note === null || note === mouseNote.note) return; // sliding off the keys keeps the note
+        engine.send(`track ${mouseNote.track} noteOff ${mouseNote.note}`);
+        noteHeld(mouseNote.note, false);
+        mouseNote = { note, track: mouseNote.track };
+        engine.send(`track ${mouseNote.track} noteOn ${note}`);
+        noteHeld(note, true);
+      },
+      releaseModal() {
+        if (!mouseNote) return;
+        engine.send(`track ${mouseNote.track} noteOff ${mouseNote.note}`);
+        noteHeld(mouseNote.note, false);
+        mouseNote = null;
+      },
+      cursorModal: (x, y) => (pianoKeyAt(x, y, pianoBase) === null ? "default" : "pointer"),
       pressOther(x, y) {
         if (view === "mixer") {
           const hit = mixerHit(x, y);
