@@ -60,7 +60,8 @@ target_sources(dawdaw_tests PRIVATE
     tests/Main.cpp
     tests/EnvelopeTests.cpp
     tests/FilterTests.cpp
-    tests/LfoTests.cpp)
+    tests/LfoTests.cpp
+    tests/RecorderTests.cpp)
 target_compile_features(dawdaw_tests PRIVATE cxx_std_20)
 target_link_libraries(dawdaw_tests PRIVATE
     juce::juce_audio_basics

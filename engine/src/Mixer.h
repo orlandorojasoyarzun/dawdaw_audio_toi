@@ -3,6 +3,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_devices/juce_audio_devices.h>
 
+#include "Recorder.h"
 #include "Track.h"
 #include "TransportClock.h"
 
@@ -75,6 +76,41 @@ public:
     }
 
     void setMetronome (bool on) { metronomeOn.store (on); }
+
+    // --- Recording. While it is on and the transport runs, the notes played on a track are written into its steps. ---
+
+    /** Arms or disarms it. Nothing is written while the transport is stopped. */
+    void setRecording (bool on) { recording.store (on); }
+    bool isRecording() const { return recording.load(); }
+
+    /** A note was played by hand on `track`. Call from the command thread, right where the note is sent to the track.
+        The audio thread stamps it with the clock and writes it to the nearest sixteenth: whatever is on that step is replaced,
+        everything else is kept, so playing over a loop adds to it. */
+    void recordNote (int track, int note, int velocity)
+    {
+        if (! recording.load() || ! playingFlag.load())
+            return;
+
+        const auto write = played.write (1);
+        if (write.blockSize1 > 0)
+        {
+            playedNotes[static_cast<size_t> (write.startIndex1)] = { track, note, velocity };
+            played.finishedWrite (1);
+        }
+    }
+
+    /** For the thread that talks to the UI: the track, and the clip slot (-1 for the track's own pattern), of the next steps
+        the audio thread has written, one call each. Returns false when there are no more. */
+    bool takeRecordedChange (int& track, int& slot)
+    {
+        const auto read = changed.read (1);
+        if (read.blockSize1 == 0)
+            return false;
+        track = changedSteps[static_cast<size_t> (read.startIndex1)].track;
+        slot = changedSteps[static_cast<size_t> (read.startIndex1)].slot;
+        changed.finishedRead (1);
+        return true;
+    }
 
     // --- The faders. Volumes are in dB: -60 and below is silence, +6 is the most. ---
     static constexpr float minVolumeDb = -60.0f;
@@ -178,6 +214,8 @@ public:
         if (running)
             scheduleSteps (numSamples);
 
+        writePlayedNotes(); // after the steps of this block were scheduled, so a note is not started twice in one block
+
         // Every track renders on its own, gets its fader, and is added to the mix. The gain moves in a
         // ramp over the block, so turning a fader never clicks.
         if (numSamples <= scratch.getNumSamples())
@@ -215,6 +253,48 @@ private:
     static constexpr double stepBeats = 0.25; // a sixteenth note
     static constexpr double gate = 0.9;       // a note lasts this much of its step, then is released
 
+    // The song is as long as its last clip, on any track, and then starts over. Tracks without clips ignore it.
+    long long songLengthInSteps() const
+    {
+        int songBars = 0;
+        for (const auto& t : tracks)
+            songBars = std::max (songBars, t->clipEndBar());
+        return static_cast<long long> (songBars) * Pattern::numSteps;
+    }
+
+    // Takes the notes played by hand since the last block and writes each to the sixteenth nearest to where the clock is now
+    // (the start of this block: the note is heard within it). Audio thread.
+    void writePlayedNotes()
+    {
+        for (;;)
+        {
+            const auto read = played.read (1);
+            if (read.blockSize1 == 0)
+                return;
+            const PlayedNote note = playedNotes[static_cast<size_t> (read.startIndex1)];
+            played.finishedRead (1);
+
+            if (! running || ! recording.load())
+                continue; // played just before play or stop: not part of the take
+
+            auto& track = *tracks[static_cast<size_t> (note.track)];
+            if (! track.hasSample())
+                continue;
+
+            const auto landing = Recorder::locate (track, Recorder::nearestStep (beatPosition), songLengthInSteps());
+            if (landing.pattern == nullptr)
+                continue;
+            landing.pattern->set (landing.index, note.note, note.velocity);
+
+            const auto write = changed.write (1);
+            if (write.blockSize1 > 0)
+            {
+                changedSteps[static_cast<size_t> (write.startIndex1)] = { note.track, landing.clip != nullptr ? track.slotOf (landing.clip) : -1 };
+                changed.finishedWrite (1);
+            }
+        }
+    }
+
     // Which sample of this block a point in time (in beats) falls on.
     int offsetOf (double beat, double beatsPerSample, int numSamples) const
     {
@@ -228,11 +308,7 @@ private:
         const double beatsPerSample = clock.blockBpm / (60.0 * sampleRate);
         const double blockEnd = beatPosition + numSamples * beatsPerSample;
 
-        // The song is as long as its last clip, on any track, and then starts over. Tracks without clips ignore it.
-        int songBars = 0;
-        for (const auto& t : tracks)
-            songBars = std::max (songBars, t->clipEndBar());
-        const long long songSteps = static_cast<long long> (songBars) * Pattern::numSteps;
+        const long long songSteps = songLengthInSteps();
 
         for (int t = 0; t < numTracks; ++t)
         {
@@ -354,6 +430,7 @@ private:
     std::atomic<bool> playRequested { false };
     std::atomic<bool> stopRequested { false };
     std::atomic<bool> metronomeOn { false };
+    std::atomic<bool> recording { false };
     std::atomic<bool> playingFlag { false };
     std::atomic<double> beatsPlayed { 0.0 };
     std::array<std::atomic<float>, numTracks> volumeDb {}; // 0 dB
@@ -362,6 +439,16 @@ private:
     std::array<std::atomic<float>, numTracks + 1> peaks {}; // the tracks, then the master
     std::atomic<float> masterDb { 0.0f };
     static_assert (std::atomic<double>::is_always_lock_free);
+
+    // Notes played by hand, from the command thread to the audio thread; and the steps the audio thread wrote, back to the
+    // thread that tells the UI. Each queue has one writer and one reader, so neither side waits.
+    struct PlayedNote { int track; int note; int velocity; };
+    struct ChangedStep { int track; int slot; };
+    static constexpr int queueSize = 64;
+    juce::AbstractFifo played { queueSize };
+    std::array<PlayedNote, queueSize> playedNotes {};
+    juce::AbstractFifo changed { queueSize };
+    std::array<ChangedStep, queueSize> changedSteps {};
 
     // Audio thread only.
     juce::AudioBuffer<float> scratch;

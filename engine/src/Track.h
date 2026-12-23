@@ -15,6 +15,7 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <utility>
 #include <vector>
 
 /** One track: a sample played on every key, pitched by the note, with several notes at once.
@@ -154,6 +155,12 @@ public:
         }
         return nullptr;
     }
+
+    /** The same, to write into. Audio thread safe too. */
+    Clip* clipAtBar (int bar) { return const_cast<Clip*> (std::as_const (*this).clipAtBar (bar)); }
+
+    /** Which slot a clip of this track is in. */
+    int slotOf (const Clip* c) const { return static_cast<int> (c - clips.data()); }
 
     /** One past the last bar any clip of this track covers; 0 without clips. */
     int clipEndBar() const

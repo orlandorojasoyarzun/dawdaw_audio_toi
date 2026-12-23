@@ -211,6 +211,15 @@ public:
 
         while (! threadShouldExit())
         {
+            // Steps the audio thread wrote while recording: send the new pattern or clip. This is not optional like the rest.
+            for (int track = 0, slot = 0; mixer.takeRecordedChange (track, slot);)
+            {
+                if (slot >= 0)
+                    printClip (track, slot, mixer.track (track).clip (slot));
+                else
+                    printPattern (track, mixer.track (track).pattern());
+            }
+
             if (! enabled.load())
             {
                 wasSounding.fill (false);
@@ -325,6 +334,9 @@ private:
 //   tempo <bpm>                               20 to 300
 //   transport <play|stop>                     play starts every track that has a sample, all at the same sample
 //   metronome <on|off>                        a click on every beat while the transport runs
+//   record <on|off>                           while on and the transport runs, a note played with "track <n> noteOn" is written
+//        to the nearest sixteenth of that track's pattern, or of the clip under the clock if it has clips (a bar with no
+//        clip drops it). It replaces the step it lands on and keeps the others; the new "pattern" or "clip" line follows.
 //   buffer <samples>                          quit
 // Every command is answered with one line on stdout: "ok ..." or "error <reason>".
 int main()
@@ -689,6 +701,7 @@ int main()
             else
             {
                 track->noteOn (juce::jlimit (0, 127, note), juce::jlimit (1, 127, velocity));
+                mixer.recordNote (trackIndex, juce::jlimit (0, 127, note), juce::jlimit (1, 127, velocity));
                 emit ("ok");
             }
         }
@@ -774,6 +787,21 @@ int main()
             {
                 mixer.setMetronome (state == "on");
                 emit ("ok metronome " + state);
+            }
+        }
+        else if (command == "record")
+        {
+            std::string state;
+            in >> state;
+
+            if (state != "on" && state != "off")
+            {
+                emit ("error record expects on or off");
+            }
+            else
+            {
+                mixer.setRecording (state == "on");
+                emit ("ok record " + state);
             }
         }
         else if (command == "buffer")
