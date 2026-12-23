@@ -441,19 +441,21 @@ export function App() {
         redraw();
       },
       duplicateClip,
-      nextGeneratorField() {
+      nextGeneratorField(step = 1) {
+        // N goes to the next setting and B back to the one before, both wrapping round.
+        const move = (field: number, count: number) => (field + step + count) % count;
         if (view === "sample" && PARAM_TABS[tab]!.kind === "envelope") {
-          envField = (envField + 1) % (envTarget === 1 ? ENV_FILTER_FIELDS.length : ENVELOPE_FIELDS.length);
+          envField = move(envField, envTarget === 1 ? ENV_FILTER_FIELDS.length : ENVELOPE_FIELDS.length);
           redraw();
           return;
         }
         if (view === "sample" && PARAM_TABS[tab]!.kind === "filter") {
-          fltField = (fltField + 1) % FILTER_FIELDS.length;
+          fltField = move(fltField, FILTER_FIELDS.length);
           redraw();
           return;
         }
         if (view === "sample" && PARAM_TABS[tab]!.kind === "lfo") {
-          lfoField = (lfoField + 1) % LFO_FIELDS.length;
+          lfoField = move(lfoField, LFO_FIELDS.length);
           redraw();
           return;
         }
@@ -461,11 +463,12 @@ export function App() {
         // On the timeline , and . resize the clip, so the settings menu takes the keys over: N moves to the steps of
         // the clip under the cursor (Esc comes back), where , and . change the setting that N picked.
         if (focus === "timeline") {
+          if (step < 0) return;
           if (!editing()) return notify("N NEEDS A CLIP: ENTER MAKES ONE");
           focus = "steps";
           cursor = Math.min(cursor, shown().length - 1);
         }
-        generatorField = (generatorField + 1) % GENERATOR_FIELDS.length;
+        generatorField = move(generatorField, GENERATOR_FIELDS.length);
         redraw();
       },
       changeGenerator(direction, coarse) {

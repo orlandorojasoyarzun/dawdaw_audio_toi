@@ -19,7 +19,7 @@ export interface EditorControls {
   /** R on the Arrangement screen: fills the pattern of the selected track with random notes. */
   randomize(): void;
   /** N: picks the next setting of the random generator. */
-  nextGeneratorField(): void;
+  nextGeneratorField(step?: number): void;
   /** , and .: changes the selected generator setting; Shift takes a bigger step. */
   changeGenerator(direction: 1 | -1, coarse: boolean): void;
   /** Backspace on the Arrangement screen: switches the whole pattern of the track off. */
@@ -205,8 +205,8 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
       return;
     }
 
-    if (event.code === "KeyN") {
-      editor.nextGeneratorField();
+    if (event.code === "KeyN" || event.code === "KeyB") {
+      editor.nextGeneratorField(event.code === "KeyN" ? 1 : -1);
       return;
     }
 

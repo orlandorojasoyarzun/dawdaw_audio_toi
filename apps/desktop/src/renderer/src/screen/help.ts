@@ -54,7 +54,7 @@ function keyboardColumns(mod: string): readonly (readonly Section[])[] {
         [
           ["LEFT/RIGHT", "SELECT BUTTON"],
           ["UP/DN+SHIFT", "VALUE / BIG STEP"],
-          ["N", "ENV/FLT/LFO: PICK VALUE"],
+          ["N / B", "NEXT / PREV VALUE"],
           ["V", "ENV: VOLUME / FILTER"],
         ],
       ],
@@ -80,7 +80,7 @@ function keyboardColumns(mod: string): readonly (readonly Section[])[] {
           ["SHIFT+UP/DN", "NOTE (+ALT: OCTAVE)"],
           ["ALT+UP/DN", "VELOCITY"],
           ["BACKSPACE", "CLEAR PATTERN"],
-          ["N , / .", "PICK / CHANGE SETTING"],
+          ["N/B , / .", "PICK / CHANGE SETTING"],
           ["R", "RANDOM NOTES"],
         ],
       ],
