@@ -11,6 +11,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -79,9 +80,50 @@ public:
 
     // --- Recording. While it is on and the transport runs, the notes played on a track are written into its steps. ---
 
-    /** Arms or disarms it. Nothing is written while the transport is stopped. */
-    void setRecording (bool on) { recording.store (on); }
+    /** Arms or disarms it. Nothing is written while the transport is stopped.
+        With `followTrack` (0..numTracks-1) the take also grows the song: each time the clock reaches a bar past the end of the
+        song, that track gets a new empty clip there, so a take can run on bar after bar. Without it, the take loops over what
+        there is. */
+    void setRecording (bool on, int follow = -1)
+    {
+        createdByTake.store (0);
+        followTrack.store (on ? follow : -1);
+        recording.store (on);
+    }
     bool isRecording() const { return recording.load(); }
+
+    /** The track whose song grows while recording, or -1. */
+    int followedTrack() const { return followTrack.load(); }
+
+    /** Command thread, when a take ends: deletes the empty clips at the end of the followed track that the take made (the bar the
+        clock had just entered, usually) and returns their slots so the UI can be told. */
+    std::vector<int> trimTake()
+    {
+        std::vector<int> removed;
+        const int t = followTrack.load();
+        if (t < 0)
+            return removed;
+
+        auto& track = *tracks[static_cast<size_t> (t)];
+        for (bool again = true; again;)
+        {
+            again = false;
+            const auto mask = createdByTake.load();
+            for (int slot = 0; slot < Track::maxClips; ++slot)
+            {
+                const auto& c = track.clip (slot);
+                if ((mask & (1u << slot)) == 0 || ! c.used.load() || c.pattern.any())
+                    continue;
+                if (c.startBar.load() + c.lengthBars.load() != track.clipEndBar())
+                    continue; // only from the end: a gap in the middle would change the song
+                track.deleteClip (slot);
+                createdByTake.fetch_and (~(1u << slot));
+                removed.push_back (slot);
+                again = true;
+            }
+        }
+        return removed;
+    }
 
     /** A note was played by hand on `track`. Call from the command thread, right where the note is sent to the track.
         The audio thread stamps it with the clock and writes it to the nearest sixteenth: whatever is on that step is replaced,
@@ -281,17 +323,41 @@ private:
             if (! track.hasSample())
                 continue;
 
-            const auto landing = Recorder::locate (track, Recorder::nearestStep (beatPosition), songLengthInSteps());
+            // A note a hair before a bar line snaps to the first step of the next bar, whose clip the clock has not made yet.
+            const long long step = Recorder::nearestStep (beatPosition);
+            if (note.track == followTrack.load())
+                growSongTo (static_cast<int> (step / Pattern::numSteps));
+
+            const auto landing = Recorder::locate (track, step, songLengthInSteps());
             if (landing.pattern == nullptr)
                 continue;
             landing.pattern->set (landing.index, note.note, note.velocity);
+            noteChanged (note.track, landing.clip != nullptr ? track.slotOf (landing.clip) : -1);
+        }
+    }
 
-            const auto write = changed.write (1);
-            if (write.blockSize1 > 0)
-            {
-                changedSteps[static_cast<size_t> (write.startIndex1)] = { note.track, landing.clip != nullptr ? track.slotOf (landing.clip) : -1 };
-                changed.finishedWrite (1);
-            }
+    // Tells the thread that talks to the UI that a track's pattern (slot -1) or clip changed. Audio thread.
+    void noteChanged (int track, int slot)
+    {
+        const auto write = changed.write (1);
+        if (write.blockSize1 > 0)
+        {
+            changedSteps[static_cast<size_t> (write.startIndex1)] = { track, slot };
+            changed.finishedWrite (1);
+        }
+    }
+
+    // While following, makes a clip for `bar` if that is the bar just past the end of the song. Audio thread.
+    void growSongTo (int bar)
+    {
+        const int t = followTrack.load();
+        if (t < 0 || static_cast<long long> (bar) * Pattern::numSteps != songLengthInSteps())
+            return;
+        const int slot = tracks[static_cast<size_t> (t)]->addClipAt (bar, 1);
+        if (slot >= 0)
+        {
+            createdByTake.fetch_or (1u << slot);
+            noteChanged (t, slot);
         }
     }
 
@@ -308,7 +374,7 @@ private:
         const double beatsPerSample = clock.blockBpm / (60.0 * sampleRate);
         const double blockEnd = beatPosition + numSamples * beatsPerSample;
 
-        const long long songSteps = songLengthInSteps();
+        long long songSteps = songLengthInSteps();
 
         for (int t = 0; t < numTracks; ++t)
         {
@@ -325,6 +391,12 @@ private:
             const double beat = static_cast<double> (nextStep) * stepBeats;
             const int offset = offsetOf (beat, beatsPerSample, numSamples);
             const int barStep = static_cast<int> (nextStep % Pattern::numSteps); // the sixteenth inside the bar
+
+            if (barStep == 0 && recording.load())
+            {
+                growSongTo (static_cast<int> (nextStep / Pattern::numSteps)); // a take that follows runs on into a new clip
+                songSteps = songLengthInSteps();
+            }
 
             for (int t = 0; t < numTracks; ++t)
             {
@@ -431,6 +503,8 @@ private:
     std::atomic<bool> stopRequested { false };
     std::atomic<bool> metronomeOn { false };
     std::atomic<bool> recording { false };
+    std::atomic<int> followTrack { -1 };        // the track whose song grows while recording, or -1
+    std::atomic<std::uint32_t> createdByTake { 0 }; // the clip slots of that track made during this take
     std::atomic<bool> playingFlag { false };
     std::atomic<double> beatsPlayed { 0.0 };
     std::array<std::atomic<float>, numTracks> volumeDb {}; // 0 dB

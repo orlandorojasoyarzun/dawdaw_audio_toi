@@ -291,6 +291,13 @@ private:
     Mixer& mixer;
     std::atomic<bool> enabled { false };
 };
+// A take is over (recording stopped or the transport did): the empty clips it made at the end of the song are removed.
+void endTake (Mixer& mixer)
+{
+    const int track = mixer.followedTrack();
+    for (const int slot : mixer.trimTake())
+        emit ("clip " + std::to_string (track) + ' ' + std::to_string (slot) + " gone");
+}
 } // namespace
 
 // Commands arrive as one text line each on stdin:
@@ -334,9 +341,12 @@ private:
 //   tempo <bpm>                               20 to 300
 //   transport <play|stop>                     play starts every track that has a sample, all at the same sample
 //   metronome <on|off>                        a click on every beat while the transport runs
-//   record <on|off>                           while on and the transport runs, a note played with "track <n> noteOn" is written
+//   record <on|off|follow <track>>            while on and the transport runs, a note played with "track <n> noteOn" is written
 //        to the nearest sixteenth of that track's pattern, or of the clip under the clock if it has clips (a bar with no
 //        clip drops it). It replaces the step it lands on and keeps the others; the new "pattern" or "clip" line follows.
+//        "follow" also grows the song: when the clock reaches a bar past the last clip, that track gets a new empty clip there,
+//        so a take can run on bar after bar. When the take ends (record off, or transport stop) the empty clips it made at the
+//        end are deleted again ("clip <track> <slot> gone").
 //   buffer <samples>                          quit
 // Every command is answered with one line on stdout: "ok ..." or "error <reason>".
 int main()
@@ -768,9 +778,14 @@ int main()
             else
             {
                 if (state == "play")
+                {
                     mixer.play();
+                }
                 else
+                {
                     mixer.stop();
+                    endTake (mixer);
+                }
                 emit ("ok transport " + state);
             }
         }
@@ -793,14 +808,20 @@ int main()
         {
             std::string state;
             in >> state;
+            int follow = -1;
 
-            if (state != "on" && state != "off")
+            if (state == "follow" && (! (in >> follow) || follow < 0 || follow >= Mixer::numTracks))
             {
-                emit ("error record expects on or off");
+                emit ("error record follow expects a track 0-" + std::to_string (Mixer::numTracks - 1));
+            }
+            else if (state != "on" && state != "off" && state != "follow")
+            {
+                emit ("error record expects on, off or follow <track>");
             }
             else
             {
-                mixer.setRecording (state == "on");
+                endTake (mixer); // whatever was recorded so far is done
+                mixer.setRecording (state != "off", follow);
                 emit ("ok record " + state);
             }
         }

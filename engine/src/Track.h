@@ -190,6 +190,35 @@ public:
         return {};
     }
 
+    /** Like createClip, for the audio thread: no message strings, and it picks the free slot itself.
+        Returns the slot, or -1 if the place is taken, outside the timeline, or all slots are used. */
+    int addClipAt (int start, int bars)
+    {
+        if (start < 0 || bars < 1 || start + bars > maxBars)
+            return -1;
+        for (int i = 0; i < maxClips; ++i)
+        {
+            if (! clip (i).used.load())
+                continue;
+            const int otherStart = clip (i).startBar.load();
+            if (start < otherStart + clip (i).lengthBars.load() && otherStart < start + bars)
+                return -1;
+        }
+        for (int i = 0; i < maxClips; ++i)
+        {
+            if (clip (i).used.load())
+                continue;
+            clip (i).pattern.clear();
+            clip (i).pattern.setLength (Pattern::numSteps);
+            clip (i).startBar.store (start);
+            clip (i).lengthBars.store (bars);
+            clip (i).used.store (true);
+            countClips();
+            return i;
+        }
+        return -1;
+    }
+
     juce::String deleteClip (int slot)
     {
         if (! clip (slot).used.load())
