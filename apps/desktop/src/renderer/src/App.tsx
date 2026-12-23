@@ -9,7 +9,7 @@ import { Framebuffer } from "./screen/gfx.ts";
 import { LFO_PLOT, adsrFromPointer, adsrShape, filterFromCircle, filterFromPointer, filterShape, lfoAmountAtY, lfoCyclesShown, lfoRateAtX, lfoRing } from "./screen/layout.ts";
 import { VISIBLE_BARS, barAtX, clipHitAt, drawArrangement, stepAt, timelineAt } from "./screen/arrangement.ts";
 import { drawHelp } from "./screen/help.ts";
-import { drawPiano, MIDDLE_C, PIANO_HIGHEST_BASE, PIANO_LOWEST_BASE, pianoKeyAt } from "./screen/piano.ts";
+import { drawPiano, MIDDLE_C, PIANO_HIGHEST_BASE, PIANO_LOWEST_BASE, pianoButtonAt, pianoKeyAt } from "./screen/piano.ts";
 import { MASTER, STRIPS, dbAtY, drawMixer, mixerHit } from "./screen/mixer.ts";
 import { drawSampleEditor } from "./screen/sampleEditor.ts";
 import { setStatusNotice } from "./screen/status.ts";
@@ -71,6 +71,13 @@ export function App() {
     let pianoBase = MIDDLE_C;
     const heldNotes = new Map<number, number>();
     let mouseNote: { note: number; track: number } | null = null;
+    // Recording from the piano: armed or not, and whether a take runs on into new clips. The engine is told every time either changes.
+    let recording = false;
+    let advance = false;
+    const sendRecord = () => {
+      engine.send(!recording ? "record off" : advance ? `record follow ${track}` : "record on");
+      redraw();
+    };
     const noteHeld = (note: number, on: boolean) => {
       const count = (heldNotes.get(note) ?? 0) + (on ? 1 : -1);
       if (count > 0) heldNotes.set(note, count);
@@ -159,7 +166,7 @@ export function App() {
             generatorField,
           });
         }
-        if (pianoOpen) drawPiano(fb, { track, sample: samples[track]?.name ?? null, base: pianoBase, held: new Set(heldNotes.keys()) });
+        if (pianoOpen) drawPiano(fb, { track, sample: samples[track]?.name ?? null, base: pianoBase, held: new Set(heldNotes.keys()), recording, advance, playing: transport.playing, bar: transport.bar, beat: transport.beat });
         if (helpOpen) drawHelp(fb, window.dawdaw.platform === "darwin" ? "CMD" : "CTRL", helpPage);
         fb.toRgba(image.data);
         ctx.putImageData(image, 0, 0);
@@ -534,7 +541,20 @@ export function App() {
       helpOpen: () => helpOpen,
       togglePiano() {
         pianoOpen = !pianoOpen;
+        if (!pianoOpen && recording) {
+          recording = false; // closing the piano ends the take
+          sendRecord();
+        }
         redraw();
+      },
+      toggleRecord() {
+        recording = !recording;
+        sendRecord();
+      },
+      toggleAdvance() {
+        advance = !advance;
+        if (recording) sendRecord();
+        else redraw();
       },
       pianoOpen: () => pianoOpen,
       pianoBase: () => pianoBase,
@@ -555,6 +575,18 @@ export function App() {
       blocked: () => helpOpen,
       modal: () => pianoOpen,
       pressModal(x, y) {
+        const button = pianoButtonAt(x, y);
+        if (button === "rec") {
+          recording = !recording;
+          sendRecord();
+          return false;
+        }
+        if (button === "mode") {
+          advance = !advance;
+          if (recording) sendRecord();
+          else redraw();
+          return false;
+        }
         const note = pianoKeyAt(x, y, pianoBase);
         if (note === null) return false;
         mouseNote = { note, track };
@@ -577,7 +609,7 @@ export function App() {
         noteHeld(mouseNote.note, false);
         mouseNote = null;
       },
-      cursorModal: (x, y) => (pianoKeyAt(x, y, pianoBase) === null ? "default" : "pointer"),
+      cursorModal: (x, y) => (pianoKeyAt(x, y, pianoBase) === null && pianoButtonAt(x, y) === null ? "default" : "pointer"),
       pressOther(x, y) {
         if (view === "mixer") {
           const hit = mixerHit(x, y);

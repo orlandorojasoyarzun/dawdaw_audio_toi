@@ -26,7 +26,7 @@ function keyboardColumns(mod: string): readonly (readonly Section[])[] {
           ["X", "MUTE THE TRACK"],
           ["Z", "SOLO THE TRACK"],
           ["A W S E...", "PIANO KEYS"],
-          ["P", "PIANO BOX (UP/DN: OCTAVE)"],
+          ["P", "PIANO BOX + RECORD"],
           ["O", "OPEN SAMPLE"],
           ["?", "THIS HELP"],
         ],

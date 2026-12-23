@@ -87,6 +87,26 @@ export interface PianoView {
   base: number;
   /** The notes that are sounding now, from any source. */
   held: ReadonlySet<number>;
+  /** Recording: armed or not, and whether the take runs on into new clips (true) or loops over what there is (false). */
+  recording: boolean;
+  advance: boolean;
+  /** The clock, for the line under the keys. */
+  playing: boolean;
+  bar: number;
+  beat: number;
+}
+
+// The two buttons on the title line, in screen pixels: where they are and how wide.
+const REC_BUTTON = { x: 17 * CELL_W, w: 5 * CELL_W };
+const MODE_BUTTON = { x: 23 * CELL_W, w: 9 * CELL_W };
+const BUTTONS_Y = 72;
+
+/** The button under a point of the screen, if any. */
+export function pianoButtonAt(x: number, y: number): "rec" | "mode" | null {
+  if (y < BUTTONS_Y || y >= BUTTONS_Y + CELL_H) return null;
+  if (x >= REC_BUTTON.x && x < REC_BUTTON.x + REC_BUTTON.w) return "rec";
+  if (x >= MODE_BUTTON.x && x < MODE_BUTTON.x + MODE_BUTTON.w) return "mode";
+  return null;
 }
 
 /** A box over the screen with the keyboard the computer keys play. Any screen can draw it last. */
@@ -100,6 +120,9 @@ export function drawPiano(fb: Framebuffer, view: PianoView): void {
   fb.text(col(BOX.x) + 1, row(72), " PIANO ", PAPER, INK);
   const where = `TRACK ${view.track + 1}${view.sample ? `  ${view.sample.toUpperCase()}` : ""}`;
   fb.text(col(BOX.x + BOX.w) - where.length - 1, row(72), where, SHADOW);
+  // REC lights up when armed; LOOP / ADVANCE says what a take does at the end of the clip.
+  fb.text(col(REC_BUTTON.x), row(BUTTONS_Y), "[REC]", view.recording ? PAPER : INK, view.recording ? INK : undefined);
+  fb.text(col(MODE_BUTTON.x), row(BUTTONS_Y), view.advance ? "[ADVANCE]" : "[LOOP]   ", INK);
 
   // The letter of the computer key that plays each note, for the 13 notes it reaches.
   const letters = new Map<number, string>();
@@ -122,5 +145,8 @@ export function drawPiano(fb: Framebuffer, view: PianoView): void {
     if (letter) fb.text(col(key.x + (key.w - CELL_W) / 2), row(KEYS_Y + BLACK_H - 2 * CELL_H), letter, PAPER);
   }
 
-  fb.text(col(BOX.x) + 2, row(BOX.y + BOX.h - 2 * CELL_H - 8), "UP/DOWN: OCTAVE   SPACE: PLAY/STOP   P OR ESC: CLOSE", SHADOW);
+  const clock = `${view.playing ? (view.recording ? "RECORDING" : "PLAYING") : "STOPPED"}  ${view.bar}.${view.beat}`;
+  fb.text(col(BOX.x + BOX.w) - clock.length - 2, row(KEYS_Y + WHITE_H + 12), clock, view.recording && view.playing ? INK : SHADOW);
+  fb.text(col(BOX.x) + 2, row(BOX.y + BOX.h - 2 * CELL_H - 8), "UP/DOWN: OCTAVE   R: REC ON/OFF   TAB: LOOP/ADVANCE", SHADOW);
+  fb.text(col(BOX.x) + 2, row(BOX.y + BOX.h - CELL_H - 8), "SPACE: PLAY/STOP   P OR ESC: CLOSE", SHADOW);
 }

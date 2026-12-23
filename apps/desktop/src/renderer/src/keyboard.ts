@@ -49,6 +49,10 @@ export interface EditorControls {
   togglePiano(): void;
   /** True while the piano covers the screen: then only the piano keys, the octave and the transport work. */
   pianoOpen(): boolean;
+  /** R in the piano: arms or disarms recording. */
+  toggleRecord(): void;
+  /** Tab in the piano: a take loops over its clip (false) or runs on into new clips (true). */
+  toggleAdvance(): void;
   /** The note the lowest piano key plays: a C that moves by octaves. */
   pianoBase(): number;
   /** Up and down in the piano: moves the keyboard an octave. */
@@ -118,6 +122,12 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
       } else if (event.code === "Space") {
         event.preventDefault();
         if (!event.repeat) editor.togglePlay(event.shiftKey);
+      } else if (event.code === "Tab") {
+        event.preventDefault();
+        if (!event.repeat) editor.toggleAdvance();
+      } else if (event.code === "KeyR") {
+        event.preventDefault();
+        if (!event.repeat) editor.toggleRecord();
       } else if (!event.altKey && !event.repeat) {
         playKey(event);
       }
