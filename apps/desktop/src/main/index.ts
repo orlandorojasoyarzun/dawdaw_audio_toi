@@ -50,6 +50,7 @@ void app.whenReady().then(() => {
     onSample: (track, sample) => (sample ? toWindows("engine:sample", track, sample) : toWindows("engine:unloaded", track)),
     onParams: (track, params) => toWindows("engine:params", track, params),
     onPlayhead: (track, positions) => toWindows("engine:playhead", track, positions),
+    onLiveCutoff: (track, cutoffs) => toWindows("engine:livecutoff", track, cutoffs),
     onTransport: (transport) => toWindows("engine:transport", transport),
     onPattern: (track, pattern) => toWindows("engine:pattern", track, pattern),
     onClip: (track, slot, clip) => toWindows("engine:clip", track, slot, clip),

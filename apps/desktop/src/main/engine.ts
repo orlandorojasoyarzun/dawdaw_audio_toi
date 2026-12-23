@@ -29,6 +29,8 @@ export interface EngineHandlers {
   onParams(track: number, params: SamplerParams): void;
   /** Where each sounding note of a track is in its sample, 0..1. Empty when the track is silent. */
   onPlayhead(track: number, positions: number[]): void;
+  /** The cutoff of the filter of each sounding note of a track, in Hz, with its envelope and LFO in it. Empty when none is. */
+  onLiveCutoff(track: number, cutoffs: number[]): void;
   /** The clock: after every change, and at every beat while it runs. */
   onTransport(transport: Transport): void;
   /** A track's pattern, after every change to it. */
@@ -76,7 +78,7 @@ export class EngineProcess {
 
     createInterface({ input: child.stdout }).on("line", (line) => {
       // Playhead lines arrive about 50 times a second and transport lines at every beat; keep them out of the log.
-      if (!line.startsWith("playhead ") && !line.startsWith("transport ") && !line.startsWith("levels ")) {
+      if (!line.startsWith("playhead ") && !line.startsWith("livecutoff ") && !line.startsWith("transport ") && !line.startsWith("levels ")) {
         console.log(`[engine] ${line.length > 120 ? `${line.slice(0, 120)}…` : line}`);
       }
       if (this.handleEvent(line)) return;
@@ -225,6 +227,13 @@ export class EngineProcess {
 
   /** Handles the event lines the engine prints on its own. Returns true if the line was one. */
   private handleEvent(line: string): boolean {
+    if (line.startsWith("livecutoff ")) {
+      // "livecutoff <track> <count> <Hz>..." -- like the playheads, the count is redundant.
+      const [, track, , ...cutoffs] = line.split(" ").map(Number);
+      if (isTrack(track) && cutoffs.every(Number.isFinite)) this.handlers.onLiveCutoff(track, cutoffs);
+      return true;
+    }
+
     if (line.startsWith("playhead ")) {
       // "playhead <track> <count> <position>..." -- the count is redundant, the positions are what matter.
       const [, track, , ...positions] = line.split(" ").map(Number);

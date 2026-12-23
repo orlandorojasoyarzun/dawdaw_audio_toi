@@ -1,5 +1,5 @@
 import type { LoadedSample } from "../../../shared/sample.ts";
-import { ENVELOPE_FIELDS, ENVELOPE_TAB, ENV_FILTER_FIELDS, FILTER_FIELDS, FILTER_TAB, LFO_CUTOFF_OCTAVES, LFO_DIVISIONS, LFO_FIELDS, PARAM_TABS } from "../parameters.ts";
+import { ENVELOPE_FIELDS, ENVELOPE_TAB, ENV_FILTER_FIELDS, FILTER_FIELDS, FILTER_TAB, LFO_CUTOFF_OCTAVES, LFO_DIVISION_BEATS, LFO_DIVISIONS, LFO_FIELDS, PARAM_TABS } from "../parameters.ts";
 import type { Framebuffer } from "./gfx.ts";
 import {
   type EditorView,
@@ -18,7 +18,9 @@ import {
   ADSR_TARGET_BUTTONS,
   adsrShape,
   filterGainDb,
-  LFO_CYCLES_SHOWN,
+  LFO_WINDOW_BEATS,
+  LFO_WINDOW_SECONDS,
+  lfoCyclesShown,
   LFO_DEST_BUTTONS,
   LFO_DIVISION_BUTTONS,
   LFO_PLOT,
@@ -235,9 +237,17 @@ function drawLfoPanel(fb: Framebuffer, view: EditorView): void {
   fb.dottedH(left, top + 1, w, GRID);
   fb.dottedH(left, bottom - 1, w, GRID);
   fb.dottedH(left, centre, w, SHADOW);
-  // A dotted line where each cycle starts: the phase shifts them.
-  for (let cycle = Math.ceil(params.lfoPhase + 1e-6); cycle < params.lfoPhase + LFO_CYCLES_SHOWN; cycle++) {
-    fb.dottedV(left + Math.round(((cycle - params.lfoPhase) / LFO_CYCLES_SHOWN) * (w - 1)), top + 1, bottom - top - 1, GRID);
+  // The time: a line at every beat (a darker one at each bar) when the LFO follows the tempo, at every second in Hz.
+  const cycles = lfoCyclesShown(params);
+  const marks = params.lfoSync ? LFO_WINDOW_BEATS : LFO_WINDOW_SECONDS;
+  for (let mark = 1; mark < marks; mark++) {
+    fb.dottedV(left + Math.round((mark / marks) * (w - 1)), top + 1, bottom - top - 1, params.lfoSync && mark % 4 !== 0 ? GRID : SHADOW);
+  }
+  // A short tick under the line where each cycle starts (the phase shifts them), if there is room to tell them apart.
+  if ((w - 1) / cycles >= 8) {
+    for (let cycle = Math.ceil(params.lfoPhase + 1e-6); cycle < params.lfoPhase + cycles; cycle++) {
+      fb.rect(left + Math.round(((cycle - params.lfoPhase) / cycles) * (w - 1)), bottom - 5, 1, 5, SHADOW);
+    }
   }
 
   const on = params.lfoDest !== 0;
@@ -256,8 +266,9 @@ function drawLfoPanel(fb: Framebuffer, view: EditorView): void {
   drawDisc(fb, ring.x, ring.y, 3, PAPER);
   if (!on) drawDisc(fb, ring.x, ring.y, 1, SHADOW);
 
-  fb.text(1, 19, "NOTE ON", SHADOW);
-  const cycle = params.lfoSync ? (60 / Math.max(20, view.transport.bpm)) * [0.25, 0.5, 1, 2, 4, 8, 16, 32][params.lfoDivision]! : 1 / params.lfoRate;
+  const span = params.lfoSync ? `${LFO_WINDOW_BEATS / 4} BARS` : `${LFO_WINDOW_SECONDS}S`;
+  fb.text(1, 19, `NOTE ON   SHOWING ${span}: ${Number(cycles.toFixed(2))} CYCLES`, SHADOW);
+  const cycle = params.lfoSync ? (60 / Math.max(20, view.transport.bpm)) * LFO_DIVISION_BEATS[params.lfoDivision]! : 1 / params.lfoRate;
   const length = params.lfoSync ? `${LFO_DIVISIONS[params.lfoDivision]} = ${cycle.toFixed(2)}S` : `1 CYCLE = ${cycle.toFixed(2)}S`;
   fb.text(COLS - length.length - 2, 19, length, SHADOW);
 }
@@ -337,6 +348,20 @@ function drawFilterPlot(fb: Framebuffer, view: EditorView): void {
     for (let i = 1; i < w; i++) if (visible[i - 1] && visible[i]) drawLine(fb, left + i - 1, ys[i - 1]!, left + i, ys[i]!, 2, INK);
   } else {
     for (let i = 1; i < w; i++) if (i % 6 < 3) drawLine(fb, left + i - 1, ys[i - 1]!, left + i, ys[i]!, 2, SHADOW);
+  }
+
+  // The notes that sound: the curve and a dot where each one's filter is right now, moving with the envelope and the LFO.
+  if (on) {
+    for (const hz of view.liveCutoffs) {
+      let previous = 0;
+      for (let i = 0; i < w; i++) {
+        const db = filterGainDb(params.filter, hz, params.resonance, 20 * 1000 ** (i / (w - 1)));
+        const y = plotDbY(db);
+        if (i > 0 && db > PLOT_DB_FLOOR) drawLine(fb, left + i - 1, previous, left + i, y, 1, INK);
+        previous = y;
+      }
+      drawDisc(fb, plotX(hz), plotDbY(filterGainDb(params.filter, hz, params.resonance, hz)), 4, INK);
+    }
   }
 
   // The ring at the cutoff, thicker while the keyboard is on the cutoff or the resonance.

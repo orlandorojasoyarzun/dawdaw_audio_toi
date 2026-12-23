@@ -6,7 +6,7 @@ import { installKeyboard } from "./keyboard.ts";
 import { installMouse } from "./mouse.ts";
 import { DEFAULT_PARAMS, ENVELOPE_FIELDS, ENVELOPE_TAB, ENV_FILTER_FIELDS, FILTER_FIELDS, FILTER_TAB, LFO_FIELDS, LFO_TAB, PARAM_TABS, stepCommand, stepEnvelope, stepFilter, stepLfo } from "./parameters.ts";
 import { Framebuffer } from "./screen/gfx.ts";
-import { LFO_CYCLES_SHOWN, LFO_PLOT, adsrFromPointer, adsrShape, filterFromCircle, filterFromPointer, filterShape, lfoAmountAtY, lfoRateAtX, lfoRing } from "./screen/layout.ts";
+import { LFO_PLOT, adsrFromPointer, adsrShape, filterFromCircle, filterFromPointer, filterShape, lfoAmountAtY, lfoCyclesShown, lfoRateAtX, lfoRing } from "./screen/layout.ts";
 import { VISIBLE_BARS, barAtX, clipHitAt, drawArrangement, stepAt, timelineAt } from "./screen/arrangement.ts";
 import { drawHelp } from "./screen/help.ts";
 import { MASTER, STRIPS, dbAtY, drawMixer, mixerHit } from "./screen/mixer.ts";
@@ -27,6 +27,7 @@ export function App() {
     const samples: (LoadedSample | null)[] = Array.from({ length: TRACK_COUNT }, () => null);
     const paramsOf: SamplerParams[] = Array.from({ length: TRACK_COUNT }, () => DEFAULT_PARAMS);
     const playheadsOf: number[][] = Array.from({ length: TRACK_COUNT }, () => []);
+    const liveCutoffsOf: number[][] = Array.from({ length: TRACK_COUNT }, () => []);
     // True from the moment Space starts a note on a track until the engine reports silence there. The
     // playheads alone are not enough: they take up to 20 ms to show the note, and a quick second
     // press would start another one.
@@ -106,6 +107,7 @@ export function App() {
       sample: samples[track]!,
       params: paramsOf[track]!,
       playheads: playheadsOf[track]!,
+      liveCutoffs: liveCutoffsOf[track]!,
       tab,
       transport,
       envField,
@@ -171,6 +173,12 @@ export function App() {
       playheadsOf[index] = positions;
       if (positions.length === 0) latchedOf[index] = false; // the note ended on its own, or was stopped
       redraw();
+    });
+
+    // The filter's cutoff of each sounding note, for the ring that moves along the curve of the FLT tab.
+    const stopLiveCutoff = engine.onLiveCutoff((index, cutoffs) => {
+      liveCutoffsOf[index] = cutoffs;
+      if (view === "sample" && index === track && PARAM_TABS[tab]!.kind === "filter") redraw();
     });
 
     const stopPattern = engine.onPattern((index, pattern) => {
@@ -673,8 +681,8 @@ export function App() {
         if (begin) lfoDrag = { x, phase: p.lfoPhase, peak: lfoRing(p).peak };
         selectTab(LFO_TAB);
         lfoField = 2; // the keyboard carries on from the wave: the amount, and N goes on to the others
-        // Sideways: the wave follows the pointer, so its phase moves the other way (two cycles span the width).
-        const shift = (LFO_CYCLES_SHOWN * (x - lfoDrag.x)) / (LFO_PLOT.w - 1);
+        // Sideways: the wave follows the pointer, so its phase moves the other way (the window spans the width).
+        const shift = (lfoCyclesShown(p) * (x - lfoDrag.x)) / (LFO_PLOT.w - 1);
         const phase = (((lfoDrag.phase - shift) % 1) + 1) % 1;
         engine.send(`track ${track} set lfoAmount ${lfoAmountAtY(y, lfoDrag.peak).toFixed(3)}`);
         engine.send(`track ${track} set lfoPhase ${phase.toFixed(4)}`);
@@ -704,6 +712,7 @@ export function App() {
       clearTimeout(noticeTimer);
       stopParams();
       stopPlayhead();
+      stopLiveCutoff();
       stopPattern();
       stopClip();
       stopTransport();

@@ -1,7 +1,7 @@
 // Where things are on the editor screen. Drawing and mouse hit-testing both read this, so a
 // button or marker is clickable exactly where it is drawn. Pure data and functions, no DOM.
 import type { LoadedSample, SamplerParams, Transport } from "../../../shared/sample.ts";
-import { DEFAULT_PARAMS, effectiveLoop, ENVELOPE_TAB, FILTER_TAB, LFO_DIVISIONS, LFO_MAX_RATE, LFO_MIN_RATE, LFO_TAB, PARAM_TABS, type ParamTab } from "../parameters.ts";
+import { DEFAULT_PARAMS, effectiveLoop, ENVELOPE_TAB, FILTER_TAB, LFO_DIVISION_BEATS, LFO_DIVISIONS, LFO_MAX_RATE, LFO_MIN_RATE, LFO_TAB, PARAM_TABS, type ParamTab } from "../parameters.ts";
 import { STATUS_ROW, TRANSPORT_COL, TRANSPORT_WIDTH } from "./status.ts";
 import { CELL_H, CELL_W, SCREEN_W } from "./theme.ts";
 
@@ -11,6 +11,8 @@ export interface EditorView {
   params: SamplerParams;
   /** Where each sounding note is in the sample, 0..1. */
   playheads: readonly number[];
+  /** The filter's cutoff of each sounding note, in Hz, with the envelope and the LFO in it. */
+  liveCutoffs: readonly number[];
   /** Index into PARAM_TABS of the selected button. */
   tab: number;
   /** The clock, for the status bar. */
@@ -409,7 +411,15 @@ export const LFO_DIVISION_BUTTONS = (() => {
 
 /** The wave's area, in pixels. */
 export const LFO_PLOT = { x: WAVE_X, w: WAVE_W, top: MAIN.y + 3 * CELL_H + 6, bottom: MAIN.y + MAIN.h - CELL_H - 2 };
-export const LFO_CYCLES_SHOWN = 2;
+/** The stretch of time the wave is drawn over, so that its speed can be seen: 2 bars (8 beats) when it follows the tempo, 4 seconds
+    when it is in Hz. A faster LFO shows more cycles in it, a slower one less than one. */
+export const LFO_WINDOW_BEATS = 8;
+export const LFO_WINDOW_SECONDS = 4;
+
+/** How many cycles of the wave fit the plot. */
+export function lfoCyclesShown(params: SamplerParams): number {
+  return params.lfoSync ? LFO_WINDOW_BEATS / LFO_DIVISION_BEATS[params.lfoDivision]! : LFO_WINDOW_SECONDS * params.lfoRate;
+}
 
 /** The slider that sets the rate in Hz: its first pixel, its width, and where a rate sits on it (log scale). */
 export const LFO_SLIDER = { x: LFO_RATE_COL * CELL_W, w: LFO_RATE_COLS * CELL_W };
@@ -440,11 +450,12 @@ export function lfoWave(shape: number, phase: number, cycle: number): number {
   }
 }
 
-/** The wave as drawn, one value per pixel column, before the amount scales it: two cycles from the start of a note, shifted by the phase. */
+/** The wave as drawn, one value per pixel column, before the amount scales it: the window from the start of a note, shifted by the phase. */
 export function lfoColumns(params: SamplerParams): number[] {
   const out: number[] = [];
+  const cycles = lfoCyclesShown(params);
   for (let i = 0; i < LFO_PLOT.w; i++) {
-    const position = params.lfoPhase + (LFO_CYCLES_SHOWN * i) / (LFO_PLOT.w - 1);
+    const position = params.lfoPhase + (cycles * i) / (LFO_PLOT.w - 1);
     out.push(lfoWave(params.lfoShape, position - Math.floor(position), Math.floor(position)));
   }
   return out;

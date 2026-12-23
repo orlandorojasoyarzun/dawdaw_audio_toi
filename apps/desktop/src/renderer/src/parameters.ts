@@ -122,6 +122,9 @@ export const LFO_SHAPES = ["SIN", "TRI", "SQR", "SAW+", "SAW-", "S&H"] as const;
 /** The divisions of the tempo, by the length of a cycle: a sixteenth, an eighth, a quarter and a half note, then bars. */
 export const LFO_DIVISIONS = ["1/16", "1/8", "1/4", "1/2", "1BAR", "2BAR", "4BAR", "8BAR"] as const;
 
+/** How many beats one cycle lasts for each division: Lfo::divisionBeats in the engine. */
+export const LFO_DIVISION_BEATS = [0.25, 0.5, 1, 2, 4, 8, 16, 32] as const;
+
 // Mirrors Lfo.h in the engine: how far the amount (0..1) moves each destination. Change both together.
 export const LFO_CUTOFF_OCTAVES = 4;
 export const LFO_PITCH_SEMITONES = 12; // at full amount; the pitch follows the square of the amount

@@ -59,6 +59,11 @@ contextBridge.exposeInMainWorld("dawdaw", {
       ipcRenderer.on("engine:playhead", listener);
       return () => ipcRenderer.removeListener("engine:playhead", listener);
     },
+    onLiveCutoff: (callback: (track: number, cutoffs: number[]) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, track: number, cutoffs: number[]) => callback(track, cutoffs);
+      ipcRenderer.on("engine:livecutoff", listener);
+      return () => ipcRenderer.removeListener("engine:livecutoff", listener);
+    },
     onPattern: (callback: (track: number, pattern: Pattern) => void): (() => void) => {
       const listener = (_event: IpcRendererEvent, track: number, pattern: Pattern) => callback(track, pattern);
       ipcRenderer.on("engine:pattern", listener);
