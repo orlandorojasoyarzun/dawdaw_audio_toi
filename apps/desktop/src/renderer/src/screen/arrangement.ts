@@ -10,6 +10,8 @@ export interface ArrangementView {
   track: number;
   /** The name of the sample on each track, or null while the track is empty. */
   names: readonly (string | null)[];
+  /** Whether each track is muted: its name is drawn in the lighter shade. */
+  muted: readonly boolean[];
   transport: Transport;
   /** The pattern the steps panel shows: the clip under the cursor, or the track's own looping pattern. */
   pattern: Pattern;
@@ -223,7 +225,8 @@ export function drawArrangement(fb: Framebuffer, view: ArrangementView): void {
     const y = row * CELL_H;
     const selected = t === view.track;
 
-    fb.text(0, row, ` ${t + 1} ${view.names[t] ?? "EMPTY"}`.slice(0, NAME_COLS - 1).padEnd(NAME_COLS), selected ? PAPER : INK, selected ? INK : PAPER);
+    const muted = view.muted[t] === true;
+    fb.text(0, row, ` ${t + 1} ${view.names[t] ?? "EMPTY"}`.slice(0, NAME_COLS - 1).padEnd(NAME_COLS), selected ? PAPER : muted ? SHADOW : INK, selected ? (muted ? SHADOW : INK) : PAPER);
     fb.dottedH(0, y + TRACK_ROWS * CELL_H - 1, SCREEN_W, GRID);
     if (selected) fb.dither(TIMELINE_X, y, SCREEN_W - TIMELINE_X, TRACK_ROWS * CELL_H - 1, GRID);
   }

@@ -153,6 +153,7 @@ export function App() {
           drawArrangement(fb, {
             track,
             names: samples.map((sample) => sample?.name ?? null),
+            muted: channels.map((channel) => channel.muted),
             transport,
             pattern: shown(),
             clips: clips.map((_, t) => clipsOf(t)),
