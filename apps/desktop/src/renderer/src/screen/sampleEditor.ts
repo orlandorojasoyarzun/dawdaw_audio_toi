@@ -308,8 +308,8 @@ function drawFilterPlot(fb: Framebuffer, view: EditorView): void {
 
   const on = params.filter !== 0;
 
-  // With the LFO on the cutoff the curve slides to and fro: the stretch it covers is marked on the frequency axis, and its two
-  // ends drawn as thin dotted curves, so it is clear how far the sweep goes.
+  // With the LFO on the cutoff the curve slides to and fro: its two ends are drawn as thin dotted curves, so it is clear how far
+  // the sweep goes. (The notes that sound show where it is right now: see the live cutoff below.)
   if (params.lfoDest === 1 && params.lfoAmount > 0) {
     const octaves = LFO_CUTOFF_OCTAVES * params.lfoAmount;
     const low = Math.max(20, params.cutoff / 2 ** octaves);
@@ -325,13 +325,6 @@ function drawFilterPlot(fb: Framebuffer, view: EditorView): void {
         }
       }
     }
-    const barY = bottom - 8;
-    const x0 = plotX(low);
-    const x1 = plotX(high);
-    fb.rect(x0, barY, x1 - x0 + 1, 3, INK);
-    fb.rect(x0, barY - 3, 2, 9, INK);
-    fb.rect(x1 - 1, barY - 3, 2, 9, INK);
-    fb.text(Math.max(0, Math.round((x0 + x1) / 2 / CELL_W - 2)), Math.floor((barY - 14) / CELL_H), "LFO", INK);
   }
 
   // The curve, a column at a time. Off, it is the flat line at 0 dB. All the light edges go first, then the dark line over
