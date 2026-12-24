@@ -4,3 +4,4 @@ void runEnvelopeTests();
 void runFilterTests();
 void runLfoTests();
 void runRecorderTests();
+void runLimiterTests();

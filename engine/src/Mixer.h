@@ -3,6 +3,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_devices/juce_audio_devices.h>
 
+#include "Limiter.h"
 #include "Recorder.h"
 #include "Track.h"
 #include "TransportClock.h"
@@ -205,6 +206,7 @@ public:
     void audioDeviceAboutToStart (juce::AudioIODevice* device) override
     {
         sampleRate = device->getCurrentSampleRate();
+        limiter.setSampleRate (sampleRate);
         scratch.setSize (2, maxBlock, false, false, true); // allocated here, never in the callback
         for (auto& t : tracks)
             t->prepare (sampleRate);
@@ -285,6 +287,7 @@ public:
         const float masterTarget = masterGain * toGain (masterDb.load());
         stereo.applyGainRamp (0, numSamples, lastMasterGain, masterTarget);
         lastMasterGain = masterTarget;
+        limiter.process (stereo.getWritePointer (0), stereo.getWritePointer (1), numSamples);
         notePeak (numTracks, stereo.getMagnitude (0, numSamples));
 
         if (running)
@@ -490,7 +493,7 @@ private:
 
     static float toGain (float db) { return db <= minVolumeDb ? 0.0f : std::pow (10.0f, db / 20.0f); }
 
-    static constexpr float masterGain = 0.4f; // headroom for several voices and tracks; will become a parameter
+    static constexpr float masterGain = 1.0f; // a track at 0 dB plays its file at full scale, as it sounds anywhere else; the limiter catches the sums
     static constexpr float clickGain = 0.3f;
     static constexpr int startNote = 60;      // middle C: plays the file at its original pitch
     static constexpr int startVelocity = 100;
@@ -527,7 +530,8 @@ private:
     // Audio thread only.
     juce::AudioBuffer<float> scratch;
     std::array<float, numTracks> lastGain = [] { std::array<float, numTracks> g; g.fill (1.0f); return g; }();
-    float lastMasterGain = 0.4f;
+    float lastMasterGain = masterGain;
+    Limiter limiter;
     double sampleRate = 44100.0;
     bool running = false;
     double beatPosition = 0.0;  // beats since play, fractional, at the start of the block being rendered
