@@ -231,8 +231,7 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
       void engine.openSample(editor.track());
       return;
     }
-
-    playKey(event);
+    // The letters play notes only inside the piano box (above); out here they do nothing.
   };
 
   const playKey = (event: KeyboardEvent) => {
