@@ -8,3 +8,4 @@ void runLimiterTests();
 void runSliceTests();
 void runSlicerTests();
 void runExporterTests();
+void runPlayOrderTests();

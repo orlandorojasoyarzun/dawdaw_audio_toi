@@ -178,6 +178,15 @@ void printChannel (int track, const Mixer& mixer)
     emit (out.str());
 }
 
+// The order a track plays its steps in, sent after every change to it:
+//   order <track> <forward|backward|random>
+const char* const orderNames[] = { "forward", "backward", "random" };
+
+void printOrder (int track, const Mixer& mixer)
+{
+    emit ("order " + std::to_string (track) + ' ' + orderNames[mixer.track (track).playOrder.load()]);
+}
+
 void printMaster (const Mixer& mixer)
 {
     std::ostringstream out;
@@ -370,6 +379,8 @@ private:
 //   track <n> volume <dB>                                   the track's fader: -60 (silence) to +6, 0 = unchanged
 //   track <n> solo <on|off>                                 while any track is in solo, only those are heard
 //   track <n> mute <on|off>                                 a muted track keeps running, silently
+//   track <n> order <forward|backward|random>               the order the steps of its patterns play in: random plays every step once
+//        per lap in a new mixed order (answers "order <track> <name>"). The recording of played notes follows the same order.
 //   master volume <dB>                                      the master fader, same range
 //   track <n> clip <slot 0-31> new <start bar from 0> <length in bars>    place an empty clip on the timeline (64 bars at most)
 //   track <n> clip <slot> move <start bar>      track <n> clip <slot> size <bars>
@@ -573,7 +584,7 @@ int main()
                 printPattern (trackIndex, *pattern);
         };
 
-        const bool needsTrack = command == "load" || command == "clip" || command == "unload" || command == "volume" || command == "mute" || command == "solo" || command == "set" || command == "noteOn" || command == "step" || command == "clear" || command == "random" || command == "length";
+        const bool needsTrack = command == "load" || command == "clip" || command == "unload" || command == "volume" || command == "mute" || command == "order" || command == "solo" || command == "set" || command == "noteOn" || command == "step" || command == "clear" || command == "random" || command == "length";
         if (needsTrack && track == nullptr)
         {
             emit ("error " + command + " needs a track: track <0-" + std::to_string (Mixer::numTracks - 1) + "> " + command);
@@ -616,6 +627,25 @@ int main()
                 mixer.setVolume (trackIndex, db);
                 printChannel (trackIndex, mixer);
                 emit ("ok volume");
+            }
+        }
+        else if (command == "order")
+        {
+            std::string name;
+            in >> name;
+            int mode = -1;
+            for (int i = 0; i < PlayOrder::count; ++i)
+                if (name == orderNames[i])
+                    mode = i;
+            if (mode < 0)
+            {
+                emit ("error order expects forward, backward or random");
+            }
+            else
+            {
+                mixer.track (trackIndex).playOrder.store (mode);
+                printOrder (trackIndex, mixer);
+                emit ("ok order " + name);
             }
         }
         else if (command == "mute")

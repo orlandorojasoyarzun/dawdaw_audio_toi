@@ -128,6 +128,9 @@ public:
         return cutoffs;
     }
 
+    /** In which order the steps play (a PlayOrder::Mode). Safe to change from any thread. */
+    std::atomic<int> playOrder { 0 };
+
     /** The steps this track plays by itself while the transport runs. */
     Pattern& pattern() { return steps; }
     const Pattern& pattern() const { return steps; }

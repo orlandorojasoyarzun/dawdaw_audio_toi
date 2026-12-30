@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <set>
 #include <vector>
 
 namespace
@@ -297,6 +298,50 @@ void testMp3()
     }
 }
 
+// The notes of a track follow its play order: backward on 16 steps, step 0 sounds last and step 4 twelve steps later than 0.
+void testPlayOrder()
+{
+    Mixer mixer;
+    loadBurst (mixer);
+    mixer.track (0).pattern().set (0, 60, 100);
+    mixer.track (0).pattern().set (4, 60, 100);
+    mixer.track (0).playOrder.store (PlayOrder::backward);
+
+    auto s = settings ("backward.wav");
+    CHECK (Exporter::run (mixer, s, ignore, notCancelled).isEmpty(), "backward export failed");
+    auto r = readBack (s.file);
+    CHECK (peakBetween (r, 0.01, 0.09) < 0.001f, "backward: step 0 is heard first");
+    CHECK (peakBetween (r, 1.376, 1.46) > 0.2f, "backward: step 4 is not heard as the twelfth"); // step 11 of the lap, at 11 * 0.125 s
+    CHECK (peakBetween (r, 1.876, 1.96) > 0.2f, "backward: step 0 is not heard last");
+
+    // Random: over four bars the one note sounds once per bar, and not always at the same place.
+    Mixer shuffled;
+    loadBurst (shuffled);
+    shuffled.track (0).pattern().set (3, 60, 100);
+    shuffled.track (0).playOrder.store (PlayOrder::random);
+    s = settings ("random.wav");
+    s.endBar = 4;
+    s.tailSeconds = 0.0;
+    CHECK (Exporter::run (shuffled, s, ignore, notCancelled).isEmpty(), "random export failed");
+    r = readBack (s.file);
+    std::set<int> places;
+    for (int bar = 0; bar < 4; ++bar)
+    {
+        int heard = 0;
+        for (int step = 0; step < 16; ++step)
+        {
+            const double from = bar * 2.0 + step * 0.125 + 0.01;
+            if (peakBetween (r, from, from + 0.08) > 0.2f)
+            {
+                ++heard;
+                places.insert (step);
+            }
+        }
+        CHECK (heard == 1, "random: bar %d plays the note %d times", bar + 1, heard);
+    }
+    CHECK (places.size() > 1, "random: the note is at the same step in all four bars");
+}
+
 void testProgress()
 {
     Mixer mixer;
@@ -321,6 +366,7 @@ void runExporterTests()
     testCancelAndErrors();
     testNormalize();
     testMp3();
+    testPlayOrder();
     testProgress();
     tempFile ("x").getParentDirectory().deleteRecursively();
 }

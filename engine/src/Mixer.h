@@ -4,6 +4,7 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 
 #include "Limiter.h"
+#include "PlayOrder.h"
 #include "Recorder.h"
 #include "Track.h"
 #include "TransportClock.h"
@@ -434,7 +435,7 @@ private:
             if (note.track == followTrack.load())
                 growSongTo (static_cast<int> (step / Pattern::numSteps));
 
-            const auto landing = Recorder::locate (track, step, songLengthInSteps());
+            const auto landing = Recorder::locate (track, step, songLengthInSteps(), track.playOrder.load(), note.track);
             if (landing.pattern == nullptr)
                 continue;
             landing.pattern->set (landing.index, note.note, note.velocity);
@@ -511,16 +512,20 @@ private:
                 // each track wrapping at its own length, so a shorter pattern starts over sooner.
                 const Pattern* playing = &tracks[i]->pattern();
                 long long position = nextStep;
+                std::uint64_t salt = PlayOrder::saltOf (t, 0, 0);
                 if (tracks[i]->hasClips() && songSteps > 0)
                 {
                     const long long songStep = nextStep % songSteps;
                     const Clip* clip = tracks[i]->clipAtBar (static_cast<int> (songStep / Pattern::numSteps));
                     playing = clip != nullptr ? &clip->pattern : nullptr;
                     if (clip != nullptr)
+                    {
                         position = songStep - static_cast<long long> (clip->startBar.load()) * Pattern::numSteps;
+                        salt = PlayOrder::saltOf (t, nextStep / songSteps, clip->startBar.load());
+                    }
                 }
 
-                const int index = playing != nullptr ? static_cast<int> (position % playing->length()) : 0;
+                const int index = playing != nullptr ? PlayOrder::indexAt (tracks[i]->playOrder.load(), position, playing->length(), salt) : 0;
                 const auto step = playing != nullptr ? playing->step (index) : PatternStep {};
 
                 // Never leave a note hanging into the next step, except a tied one: it plays on through

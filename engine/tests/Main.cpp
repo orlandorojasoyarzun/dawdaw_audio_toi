@@ -13,6 +13,7 @@ int main()
     runSliceTests();
     runSlicerTests();
     runExporterTests();
+    runPlayOrderTests();
 
     if (failures == 0)
         std::printf ("ALL CHECKS PASSED\n");

@@ -78,7 +78,8 @@ target_sources(dawdaw_tests PRIVATE
     tests/LimiterTests.cpp
     tests/SliceTests.cpp
     tests/SlicerTests.cpp
-    tests/ExporterTests.cpp)
+    tests/ExporterTests.cpp
+    tests/PlayOrderTests.cpp)
 target_compile_features(dawdaw_tests PRIVATE cxx_std_20)
 if (LAME_LIBRARY AND LAME_INCLUDE_DIR)
     target_compile_definitions(dawdaw_tests PRIVATE DAWDAW_HAVE_MP3=1)

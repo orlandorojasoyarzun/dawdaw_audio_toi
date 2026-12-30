@@ -2,6 +2,7 @@
 
 #include "Clip.h"
 #include "Pattern.h"
+#include "PlayOrder.h"
 
 #include <cmath>
 
@@ -28,9 +29,10 @@ struct Landing
 /** Finds the step of `track` that the song plays at sixteenth `step` (counted from play), by the rule the Mixer plays by:
     a track with clips plays the clip that covers the bar, the song being `songSteps` long before it starts over, and a track
     without clips loops its own pattern at its own length. A bar no clip covers has nowhere to write.
+    `direction` is the track's PlayOrder mode and `trackIndex` seeds its shuffle: the step found is the one heard then.
     `TrackLike` needs hasClips(), clipAtBar(int) returning Clip* and pattern(). */
 template <typename TrackLike>
-Landing locate (TrackLike& track, long long step, long long songSteps)
+Landing locate (TrackLike& track, long long step, long long songSteps, int direction = PlayOrder::forward, int trackIndex = 0)
 {
     Landing landing;
     if (track.hasClips() && songSteps > 0)
@@ -43,12 +45,12 @@ Landing locate (TrackLike& track, long long step, long long songSteps)
         const long long position = songStep - static_cast<long long> (clip->startBar.load()) * Pattern::numSteps;
         landing.clip = clip;
         landing.pattern = &clip->pattern;
-        landing.index = static_cast<int> (position % clip->pattern.length());
+        landing.index = PlayOrder::indexAt (direction, position, clip->pattern.length(), PlayOrder::saltOf (trackIndex, step / songSteps, clip->startBar.load()));
         return landing;
     }
 
     landing.pattern = &track.pattern();
-    landing.index = static_cast<int> (step % landing.pattern->length());
+    landing.index = PlayOrder::indexAt (direction, step, landing.pattern->length(), PlayOrder::saltOf (trackIndex, 0, 0));
     return landing;
 }
 } // namespace Recorder
