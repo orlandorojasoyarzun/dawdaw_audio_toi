@@ -8,7 +8,7 @@ const KEY_WIDTH = 12;
 
 /** Every page of the list, each as two columns of sections. `mod` is the key that opens menus on this system: CMD or CTRL. */
 function pages(mod: string): readonly { title: string; columns: readonly (readonly Section[])[] }[] {
-  return [{ title: " SHORTCUTS ", columns: keyboardColumns(mod) }, { title: " MOUSE ", columns: mouseColumns() }, { title: " SLICER (SL BUTTON, SAMPLE SCREEN) ", columns: slicerColumns() }];
+  return [{ title: " SHORTCUTS ", columns: keyboardColumns(mod) }, { title: " MOUSE ", columns: mouseColumns() }, { title: " SLICER (SL BUTTON, SAMPLE SCREEN) ", columns: slicerColumns() }, { title: " EXPORT ", columns: exportColumns(mod) }];
 }
 
 /** The keyboard page. */
@@ -37,6 +37,7 @@ function keyboardColumns(mod: string): readonly (readonly Section[])[] {
           [`${mod}+SHIFT+S`, "SAVE AS"],
           [`${mod}+N`, "NEW PROJECT"],
           [`${mod}+O`, "OPEN PROJECT"],
+          [`${mod}+E`, "EXPORT AUDIO"],
         ],
       ],
       [
@@ -45,12 +46,6 @@ function keyboardColumns(mod: string): readonly (readonly Section[])[] {
           ["LEFT/RIGHT", "SELECT CHANNEL"],
           ["UP/DOWN", "VOLUME (1 DB)"],
           ["SHIFT/ALT", "6 DB / 0.1 DB"],
-        ],
-      ],
-      [
-        "SLICER (SL BUTTON)",
-        [
-          ["S G T I C", "SEE PAGE 3"],
         ],
       ],
     ],
@@ -136,6 +131,52 @@ function mouseColumns(): readonly (readonly Section[])[] {
           ["CLICK", "STEP ON/OFF"],
           ["DRAG", "PAINT ON/OFF"],
           ["DRAG UP/DN", "VELOCITY OF A STEP"],
+        ],
+      ],
+    ],
+  ];
+}
+
+/** The export page: what the dialog of Cmd+E does. */
+function exportColumns(mod: string): readonly (readonly Section[])[] {
+  return [
+    [
+      [
+        "KEYS",
+        [
+          [`${mod}+E`, "OPEN / CLOSE"],
+          ["UP/DOWN", "SELECT A ROW"],
+          ["LEFT/RIGHT", "CHANGE (+SHIFT: BIG)"],
+          ["ENTER", "PICK A FILE, EXPORT"],
+          ["ESC", "CLOSE / CANCEL"],
+        ],
+      ],
+      [
+        "WHILE IT RUNS",
+        [
+          ["", "THE SONG IS RENDERED"],
+          ["", "FASTER THAN REAL TIME"],
+          ["", "NO SOUND, NO PLAYING"],
+        ],
+      ],
+    ],
+    [
+      [
+        "OPTIONS",
+        [
+          ["FORMAT", "WAV, FLAC, MP3"],
+          ["QUALITY", "BITS / KBPS"],
+          ["RATE", "44.1K 48K 96K"],
+          ["BARS", "FIRST TO LAST"],
+          ["TAIL", "SECONDS AFTER THE END"],
+          ["NORMALIZE", "PEAK TO -12..0 DB"],
+        ],
+      ],
+      [
+        "NOTES",
+        [
+          ["MP3", "CONSTANT KBPS, <=48K"],
+          ["32F", "32-BIT FLOAT WAV"],
         ],
       ],
     ],
