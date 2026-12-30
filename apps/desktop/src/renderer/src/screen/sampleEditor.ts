@@ -280,15 +280,13 @@ function drawLfoPanel(fb: Framebuffer, view: EditorView): void {
 /** The slicer over the main panel of the SL tab: the buttons, the slice numbers, and the waveform with a line where each slice
     begins. Click on the waveform adds a point, drag moves one; the selected one is drawn thicker, with its slice shaded. */
 function drawSlicePanel(fb: Framebuffer, view: EditorView): void {
-  const { params, sample, sliceSel, sliceSnap, sliceSens, sliceButtonFocus } = view;
+  const { params, sample, sliceSel, sliceSnap, sliceSens } = view;
   const { top, bottom } = SLICE_PLOT;
 
-  for (const [index, b] of SLICE_BUTTONS.entries()) {
+  for (const b of SLICE_BUTTONS) {
     const label = b.id === "snap" ? `[SNAP:${sliceSnap ? `1/${sliceSnap}` : "OFF"}]`.padEnd(b.label.length) : b.label;
-    const on = (b.id === "on" && params.slice) || (b.id === "snap" && sliceSnap !== 0);
+    const on = (b.id === "on" && params.slice) || (b.id === "snap" && sliceSnap !== 0) || (b.id.startsWith("grid") && view.sliceGrid === Number(b.id.slice(4)));
     fb.text(b.col, b.row, label, on ? PAPER : INK, on ? INK : undefined);
-    // The button the keyboard is on: a box around it.
-    if (index === sliceButtonFocus) fb.frame(b.col * CELL_W - 2, b.row * CELL_H, b.label.length * CELL_W + 4, CELL_H, INK);
   }
   fb.text(11, 2, "GRID", SHADOW);
   fb.text(36, 3, "SENS", SHADOW);
@@ -338,7 +336,7 @@ function drawSliceReadout(fb: Framebuffer, view: EditorView): void {
     const seconds = sample ? `${(at * sample.seconds).toFixed(3)}S` : "--";
     fb.text(1, 21, `SLICES:${count}  SEL:${index + 1}  AT ${at.toFixed(4)} = ${seconds}  NOTE ${noteName(SLICE_FIRST_NOTE + index)}`, INK);
   }
-  const hint = view.sliceButtonFocus >= 0 ? "N/B:NEXT ENTER:PRESS" : "N/B:NEXT UP/DN:MOVE ENTER:ADD";
+  const hint = "N/B:SEL UP/DN:MOVE ENTER:ADD";
   fb.text(COLS - hint.length - 1, 21, hint, INK);
 }
 

@@ -27,9 +27,8 @@ export interface EditorView {
   lfoField: number;
   /** The slice the keyboard moves, 0-based (the slicer's SL tab). */
   sliceSel: number;
-  /** The button of the SL tab the keyboard is on (an index into SLICE_BUTTONS), or -1 while it is on the slices. N and B walk the
-      buttons first and then the slices, in one cycle. */
-  sliceButtonFocus: number;
+  /** The grid (4, 8 or 16) the points on screen were made with, or 0 when they were not made by a grid: its button is lit. */
+  sliceGrid: number;
   /** The magnet of the slicer: 0 off, or 4, 8, 16 for a grid of quarters, eighths or sixteenths. */
   sliceSnap: number;
   /** How sensitive the detector of hits is, 0..1. */

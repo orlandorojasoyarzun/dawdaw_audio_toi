@@ -6,7 +6,7 @@ import { installKeyboard } from "./keyboard.ts";
 import { installMouse } from "./mouse.ts";
 import { DEFAULT_PARAMS, ENVELOPE_FIELDS, ENVELOPE_TAB, ENV_FILTER_FIELDS, FILTER_FIELDS, FILTER_TAB, LFO_FIELDS, LFO_TAB, PARAM_TABS, SLICE_GRIDS, SLICE_TAB, sliceGrid, stepCommand, stepEnvelope, stepFilter, stepLfo } from "./parameters.ts";
 import { Framebuffer } from "./screen/gfx.ts";
-import { LFO_PLOT, SLICE_BUTTONS, markerX, xToFraction, type SliceButtonId, adsrFromPointer, adsrShape, filterFromCircle, filterFromPointer, filterShape, lfoAmountAtY, lfoCyclesShown, lfoRateAtX, lfoRing } from "./screen/layout.ts";
+import { LFO_PLOT, markerX, xToFraction, type SliceButtonId, adsrFromPointer, adsrShape, filterFromCircle, filterFromPointer, filterShape, lfoAmountAtY, lfoCyclesShown, lfoRateAtX, lfoRing } from "./screen/layout.ts";
 import { VISIBLE_BARS, barAtX, clipHitAt, drawArrangement, stepAt, timelineAt } from "./screen/arrangement.ts";
 import { drawHelp } from "./screen/help.ts";
 import { drawPiano, MIDDLE_C, PIANO_HIGHEST_BASE, PIANO_LOWEST_BASE, pianoButtonAt, pianoKeyAt } from "./screen/piano.ts";
@@ -55,7 +55,6 @@ export function App() {
     let grabOffset = { dx: 0, dy: 0 }; // how far the handle being dragged was from the pointer when it was grabbed
     let fltField = 0; // and which filter value the FLT button moves: index into FILTER_FIELDS
     let lfoField = 0; // and which LFO value the LFO button moves: index into LFO_FIELDS
-    let sliceFocus = 0; // where N and B are on the SL tab: the buttons first (0..8), then the slices
     let sliceSel = 0; // the slice the keyboard moves, 0-based
     let sliceSnap = 0; // the magnet of the slicer: 0 off, or 4, 8, 16 (a grid of quarters, eighths, sixteenths)
     let sliceGridDivision = 16; // the grid the G key made last
@@ -141,7 +140,7 @@ export function App() {
       fltField,
       lfoField,
       sliceSel,
-      sliceButtonFocus: sliceFocusOnButton(),
+      sliceGrid: sliceMade === "grid" ? sliceGridDivision : 0,
       sliceSnap,
       sliceSens,
     });
@@ -311,12 +310,6 @@ export function App() {
     };
     // The slicer. Every change goes to the engine, which answers with the points it kept (sorted, never touching), and that redraws.
     const slicePoints = () => paramsOf[track]!.slices;
-    const sliceStops = () => SLICE_BUTTONS.length + slicePoints().length; // everything N and B walk through
-    const sliceFocusOnButton = () => (Math.min(sliceFocus, sliceStops() - 1) < SLICE_BUTTONS.length ? Math.min(sliceFocus, sliceStops() - 1) : -1);
-    const focusSlice = (index: number) => {
-      sliceSel = index;
-      sliceFocus = SLICE_BUTTONS.length + index;
-    };
     const sliceIndex = () => Math.max(0, Math.min(sliceSel, slicePoints().length - 1));
     const onSliceTab = () => view === "sample" && PARAM_TABS[tab]!.kind === "slice";
     const fraction4 = (value: number) => (Math.round(Math.min(1, Math.max(0, value)) * 10_000) / 10_000).toFixed(4);
@@ -333,26 +326,21 @@ export function App() {
       return at;
     };
     const addSlice = (at: number) => {
-      focusSlice(slicePoints().filter((point) => point < at).length); // the new point goes after the ones before it
+      sliceSel = slicePoints().filter((point) => point < at).length; // the new point goes after the ones before it
       sliceMade = "manual";
       engine.send(`track ${track} slices add ${fraction4(at)}`);
       redraw();
       return sliceSel;
     };
     const moveSlice = (index: number, at: number) => {
-      focusSlice(index);
+      sliceSel = index;
       sliceMade = "manual";
       engine.send(`track ${track} slices move ${index} ${fraction4(at)}`);
     };
     const deleteSlice = (index: number) => {
       if (index < 0 || index >= slicePoints().length) return;
       sliceMade = "manual";
-      if (slicePoints().length <= 1) {
-        sliceSel = 0;
-        sliceFocus = 0; // nothing left to stand on: back to the first button
-      } else {
-        focusSlice(Math.max(0, Math.min(index, slicePoints().length - 2)));
-      }
+      sliceSel = Math.max(0, Math.min(index, slicePoints().length - 2));
       engine.send(`track ${track} slices delete ${index}`);
     };
     const detectSlices = () => {
@@ -529,9 +517,7 @@ export function App() {
       toggleStep() {
         if (onSliceTab()) {
           if (!samples[track]) return;
-          // On a button, Enter presses it.
-          if (sliceFocusOnButton() >= 0) return sliceButton(SLICE_BUTTONS[sliceFocusOnButton()]!.id);
-          // On a slice, Enter adds a point halfway between the selected slice and the next (the end), or at the start when there is none.
+          // Enter adds a point halfway between the selected slice and the next (the end), or at the start when there is none.
           const points = slicePoints();
           if (points.length === 0) return void addSlice(0);
           const index = sliceIndex();
@@ -562,11 +548,7 @@ export function App() {
         // N goes to the next setting and B back to the one before, both wrapping round.
         const move = (field: number, count: number) => (field + step + count) % count;
         if (onSliceTab()) {
-          // One cycle: the nine buttons, then each slice.
-          const stops = sliceStops();
-          const here = Math.min(sliceFocus, stops - 1);
-          sliceFocus = move(here, stops);
-          if (sliceFocus >= SLICE_BUTTONS.length) sliceSel = sliceFocus - SLICE_BUTTONS.length;
+          if (slicePoints().length > 0) sliceSel = move(sliceIndex(), slicePoints().length);
           redraw();
           return;
         }
@@ -614,7 +596,7 @@ export function App() {
         redraw();
       },
       clearPattern() {
-        if (onSliceTab()) return sliceFocusOnButton() < 0 ? deleteSlice(sliceIndex()) : undefined;
+        if (onSliceTab()) return deleteSlice(sliceIndex());
         if (view !== "arrangement") return;
         const clip = editing();
         if (focus === "timeline") {
@@ -658,14 +640,7 @@ export function App() {
         }
         if (PARAM_TABS[tab]!.kind === "slice") {
           // UP/DN move the selected point: a thousandth of the file, ten with Shift, a tenth with Alt.
-          const button = sliceFocusOnButton();
-          if (button >= 0) {
-            // On the sensitivity buttons, UP/DN turn the sensitivity too.
-            const id = SLICE_BUTTONS[button]!.id;
-            if (id === "sensDown" || id === "sensUp") changeSensitivity(direction * (coarse ? 0.01 : 0.05));
-          } else if (slicePoints().length > 0) {
-            moveSlice(sliceIndex(), slicePoints()[sliceIndex()]! + direction * (coarse ? 0.01 : alt ? 0.0001 : 0.001));
-          }
+          if (slicePoints().length > 0) moveSlice(sliceIndex(), slicePoints()[sliceIndex()]! + direction * (coarse ? 0.01 : alt ? 0.0001 : 0.001));
           return;
         }
         engine.send(`track ${track} ${stepCommand(PARAM_TABS[tab]!, paramsOf[track]!, direction, coarse)}`);
@@ -938,7 +913,7 @@ export function App() {
         if (!samples[track]) return null;
         selectTab(SLICE_TAB);
         if (index === null) return addSlice(slicePosition(x));
-        focusSlice(index);
+        sliceSel = index;
         redraw();
         return index;
       },
