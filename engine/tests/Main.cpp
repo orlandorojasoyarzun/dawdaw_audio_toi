@@ -11,6 +11,7 @@ int main()
     runRecorderTests();
     runLimiterTests();
     runSliceTests();
+    runSlicerTests();
 
     if (failures == 0)
         std::printf ("ALL CHECKS PASSED\n");

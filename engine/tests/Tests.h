@@ -6,3 +6,4 @@ void runLfoTests();
 void runRecorderTests();
 void runLimiterTests();
 void runSliceTests();
+void runSlicerTests();

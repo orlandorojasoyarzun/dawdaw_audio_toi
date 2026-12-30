@@ -279,6 +279,12 @@ public:
         return "no free clip slot";
     }
 
+    /** The audio kept in memory, or null when the track is empty. For the command thread: it is only replaced by load/unload. */
+    const SampleSound* sampleSound() const
+    {
+        return synth.getNumSounds() > 0 ? dynamic_cast<const SampleSound*> (synth.getSound (0).get()) : nullptr;
+    }
+
     /** True once a file has been loaded into this track. Safe to call from any thread. */
     bool hasSample() const { return loaded_.load(); }
 

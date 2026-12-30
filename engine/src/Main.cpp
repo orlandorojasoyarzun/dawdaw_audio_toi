@@ -2,6 +2,7 @@
 
 #include "Mixer.h"
 #include "PatternGenerator.h"
+#include "Slicer.h"
 
 #include <array>
 #include <iomanip>
@@ -333,6 +334,9 @@ void endTake (Mixer& mixer)
 //   track <n> slices set <p1> <p2> ...                      replace the slice points (0..1 of the file; sorted, at most 32)
 //   track <n> slices add <position>      track <n> slices move <slice> <position>      track <n> slices delete <slice>
 //   track <n> slices clear
+//   track <n> slices grid <4|8|16>                          one point per quarter note, eighth or sixteenth between START and END;
+//        that part lasts BEATS beats (with BEATS off, as many as it makes at the current tempo)
+//   track <n> slices detect <sensitivity 0..1>              a point at every hit in the audio between START and END (default 0.5)
 //        each answers "slices <track> <on> <count> <points...>". With the slicer on, a note picks a slice (C4 the first, C#4 the
 //        second...), at the file's own pitch, until the next point (the last until END); other notes are silent
 //   track <n> set <filter|cutoff|resonance|filterAmount|filterAttack|filterDecay|filterSustain|filterRelease> <number>
@@ -667,6 +671,32 @@ int main()
             else if (what == "clear")
             {
                 params.setSlices ({});
+            }
+            else if (what == "grid" || what == "detect")
+            {
+                const auto* sound = track->sampleSound();
+                if (sound == nullptr || sound->data.getNumSamples() == 0)
+                {
+                    error = "no sample loaded";
+                }
+                else if (what == "grid")
+                {
+                    // 4, 8 or 16: quarter notes, eighths or sixteenths.
+                    int division = 0;
+                    if (! (in >> division) || (division != 4 && division != 8 && division != 16))
+                        error = "slices grid expects 4, 8 or 16";
+                    else
+                        params.setSlices (Slicer::gridPoints (params.start.load(), params.end.load(),
+                                                              sound->data.getNumSamples() / sound->sourceSampleRate, params.beats.load(),
+                                                              mixer.transportState().bpm, 4.0 / division));
+                }
+                else
+                {
+                    double sensitivity = 0.5;
+                    in >> sensitivity;
+                    params.setSlices (Slicer::transientPoints (sound->data, sound->sourceSampleRate, params.start.load(), params.end.load(),
+                                                               static_cast<float> (sensitivity)));
+                }
             }
             else
             {
