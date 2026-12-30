@@ -189,7 +189,7 @@ void testCancelAndErrors()
     CHECK (Exporter::run (mixer, s, ignore, cancelled) == "cancelled", "cancel did not stop the export");
     CHECK (! s.file.existsAsFile(), "a cancelled export left its file");
 
-    auto bad = settings ("bad.wav", "mp3");
+    auto bad = settings ("bad.wav", "ogg");
     CHECK (Exporter::check (bad).isNotEmpty(), "an unknown format was accepted");
     bad = settings ("bad.wav", "flac", 32);
     CHECK (Exporter::check (bad).isNotEmpty(), "32 bit flac was accepted");
@@ -199,6 +199,102 @@ void testCancelAndErrors()
     bad = settings ("bad.wav");
     bad.sampleRate = 22050.0;
     CHECK (Exporter::check (bad).isNotEmpty(), "22050 Hz was accepted");
+    bad = settings ("bad.wav");
+    bad.normalize = true;
+    bad.normalizeDb = 3.0;
+    CHECK (Exporter::check (bad).isNotEmpty(), "normalizing above 0 dB was accepted");
+    if (Exporter::mp3Available())
+    {
+        bad = settings ("bad.mp3", "mp3", 100);
+        CHECK (Exporter::check (bad).isNotEmpty(), "100 kbps mp3 was accepted");
+        bad = settings ("bad.mp3", "mp3", 192);
+        bad.sampleRate = 96000.0;
+        CHECK (Exporter::check (bad).isNotEmpty(), "96 kHz mp3 was accepted");
+    }
+}
+
+float peakOf (const Rendered& r) { return peakBetween (r, 0.0, static_cast<double> (r.left.size()) / r.sampleRate); }
+
+void testNormalize()
+{
+    Mixer mixer;
+    loadBurst (mixer);
+    mixer.track (0).pattern().set (0, 60, 40); // a quiet note
+    mixer.track (0).pattern().set (4, 60, 100);
+
+    auto s = settings ("plain.wav", "wav", 32);
+    CHECK (Exporter::run (mixer, s, ignore, notCancelled).isEmpty(), "render without normalizing failed");
+    const auto plain = readBack (s.file);
+    CHECK (peakOf (plain) < 0.8f, "the test song is already loud (%f)", static_cast<double> (peakOf (plain)));
+
+    for (const double db : { -1.0, -6.0, 0.0 })
+    {
+        s = settings ("norm.wav", "wav", 32);
+        s.normalize = true;
+        s.normalizeDb = db;
+        CHECK (Exporter::run (mixer, s, ignore, notCancelled).isEmpty(), "normalized render failed");
+        const auto r = readBack (s.file);
+        const double want = std::pow (10.0, db / 20.0);
+        CHECK (std::abs (static_cast<double> (peakOf (r)) - want) < 0.002, "peak of %f dB is %f, expected %f", db, static_cast<double> (peakOf (r)), want);
+        CHECK (r.left.size() == plain.left.size(), "normalizing changed the length");
+        // The shape is the same, only louder: the quiet note keeps its ratio to the loud one.
+        const double ratio = static_cast<double> (peakBetween (r, 0.01, 0.09)) / static_cast<double> (peakBetween (r, 0.51, 0.59));
+        const double plainRatio = static_cast<double> (peakBetween (plain, 0.01, 0.09)) / static_cast<double> (peakBetween (plain, 0.51, 0.59));
+        CHECK (std::abs (ratio - plainRatio) < 0.01, "normalizing changed the balance: %f against %f", ratio, plainRatio);
+    }
+
+    // 16 bits and flac go through the same second pass.
+    s = settings ("norm16.wav", "wav", 16);
+    s.normalize = true;
+    CHECK (Exporter::run (mixer, s, ignore, notCancelled).isEmpty(), "normalized 16 bit render failed");
+    CHECK (std::abs (static_cast<double> (peakOf (readBack (s.file))) - std::pow (10.0, -1.0 / 20.0)) < 0.002, "16 bit normalized peak is off");
+
+    // Silence stays silence, and the progress still ends at 1.
+    Mixer empty;
+    s = settings ("silent.wav");
+    s.normalize = true;
+    double last = 0.0;
+    CHECK (Exporter::run (empty, s, [&] (double p) { last = p; }, notCancelled).isEmpty(), "normalizing silence failed");
+    CHECK (peakOf (readBack (s.file)) < 1.0e-6f, "normalizing silence made noise");
+    CHECK (last > 0.999, "progress of a normalized export ended at %f", last);
+
+    // A cancel leaves nothing behind.
+    s = settings ("norm-cancel.wav");
+    s.normalize = true;
+    const std::atomic<bool> cancelled { true };
+    CHECK (Exporter::run (mixer, s, ignore, cancelled) == "cancelled", "cancel did not stop the normalized export");
+    CHECK (! s.file.existsAsFile(), "a cancelled normalized export left its file");
+}
+
+void testMp3()
+{
+    if (! Exporter::mp3Available())
+    {
+        std::printf ("  (no LAME in this build: mp3 test skipped)\n");
+        return;
+    }
+    Mixer mixer;
+    loadBurst (mixer);
+    mixer.track (0).pattern().set (0, 60, 100);
+
+    for (const int kbps : { 128, 320 })
+    {
+        for (const bool normalize : { false, true })
+        {
+            auto s = settings ("song.mp3", "mp3", kbps);
+            s.normalize = normalize;
+            CHECK (Exporter::run (mixer, s, ignore, notCancelled).isEmpty(), "mp3 export failed");
+            // A constant bit rate: 2.5 seconds take kbps * 1000 / 8 * 2.5 bytes, give or take the encoder's padding and delay.
+            const double expected = kbps * 1000.0 / 8.0 * 2.5;
+            const auto size = static_cast<double> (s.file.getSize());
+            CHECK (size > expected * 0.9 && size < expected * 1.25 + 4000.0, "%d kbps mp3 is %d bytes, expected about %d", kbps, static_cast<int> (size), static_cast<int> (expected));
+
+            juce::MemoryBlock head;
+            s.file.loadFileAsData (head);
+            const auto* b = static_cast<const unsigned char*> (head.getData());
+            CHECK (head.getSize() > 4 && b[0] == 0xFF && (b[1] & 0xE0) == 0xE0, "the mp3 does not start with a frame header");
+        }
+    }
 }
 
 void testProgress()
@@ -223,6 +319,8 @@ void runExporterTests()
     testFormats();
     testDeterministic();
     testCancelAndErrors();
+    testNormalize();
+    testMp3();
     testProgress();
     tempFile ("x").getParentDirectory().deleteRecursively();
 }

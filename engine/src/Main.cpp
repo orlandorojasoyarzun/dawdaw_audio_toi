@@ -420,14 +420,16 @@ private:
 //        "follow" also grows the song: when the clock reaches a bar past the last clip, that track gets a new empty clip there,
 //        so a take can run on bar after bar. When the take ends (record off, or transport stop) the empty clips it made at the
 //        end are deleted again ("clip <track> <slot> gone").
-//   export <wav|flac> <bits> <sample rate> <first bar> <last bar> <tail seconds> <path>
+//   export <wav|flac|mp3> <bits or kbps> <sample rate> <first bar> <last bar> <tail seconds> <off|peak dB> <path>
 //        writes the song from the first bar to the last (counting from 1, both included) to a file, as fast as the processor allows
 //        and without the sound card, then a tail of silence-to-be: the notes that still ring die away in it. wav takes 16, 24 or 32
-//        bits (32 is floating point), flac 16 or 24; the rate is 44100, 48000 or 96000. Mute, solo and the faders count; the
-//        metronome does not. Answers "ok export" at once, then "export progress <0..1>" and "export done <path>" (or
+//        bits (32 is floating point), flac 16 or 24, mp3 128, 192, 256 or 320 kbps (constant, up to 48000 Hz, needs LAME at
+//        build time); the rate is 44100, 48000 or 96000. "peak dB" (-12 to 0) scales the whole file so its highest peak lands
+//        there; "off" leaves the level as it is. Mute, solo and the faders count; the metronome does not. Answers "ok export" at once, then "export progress <0..1>" and "export done <path>" (or
 //        "export error <reason>" / "export cancelled"). While it runs, every command but "export cancel" and "quit" is refused,
 //        and nothing is heard. The path comes from the app's main process, never from the renderer.
 //   export cancel                             stops it and removes the unfinished file
+//   export formats                            answers "export formats wav flac mp3" (mp3 only when the build has LAME)
 //   buffer <samples>                          quit
 // Every command is answered with one line on stdout: "ok ..." or "error <reason>".
 int main()
@@ -1025,14 +1027,26 @@ int main()
                 continue;
             }
 
+            if (format == "formats")
+            {
+                emit (Exporter::mp3Available() ? "export formats wav flac mp3" : "export formats wav flac");
+                continue;
+            }
+
             Exporter::Settings settings;
             int firstBar = 0;
             int lastBar = 0;
+            std::string normalize;
             std::string path;
-            if (! (in >> settings.bits >> settings.sampleRate >> firstBar >> lastBar >> settings.tailSeconds))
+            if (! (in >> settings.bits >> settings.sampleRate >> firstBar >> lastBar >> settings.tailSeconds >> normalize))
             {
-                emit ("error export expects: <wav|flac> <bits> <rate> <first bar> <last bar> <tail seconds> <path>");
+                emit ("error export expects: <wav|flac|mp3> <bits or kbps> <rate> <first bar> <last bar> <tail seconds> <off|peak dB> <path>");
                 continue;
+            }
+            if (normalize != "off")
+            {
+                settings.normalize = true;
+                settings.normalizeDb = juce::String (normalize).getDoubleValue();
             }
             std::getline (in >> std::ws, path); // the rest of the line, spaces included
             settings.format = format;

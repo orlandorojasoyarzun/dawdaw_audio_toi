@@ -52,6 +52,19 @@ if (APPLE)
     target_compile_options(dawdaw_engine PRIVATE -fno-aligned-allocation)
 endif()
 
+# MP3 export needs the LAME encoder (LGPL). Linked statically when the static library is there, so the app ships without it as a
+# separate file. Without LAME the engine still builds and just refuses "export mp3".
+find_library(LAME_LIBRARY NAMES libmp3lame.a mp3lame HINTS /opt/homebrew/lib /usr/local/lib)
+find_path(LAME_INCLUDE_DIR lame/lame.h HINTS /opt/homebrew/include /usr/local/include)
+if (LAME_LIBRARY AND LAME_INCLUDE_DIR)
+    message(STATUS "LAME found: ${LAME_LIBRARY}")
+    target_compile_definitions(dawdaw_engine PRIVATE DAWDAW_HAVE_MP3=1)
+    target_include_directories(dawdaw_engine PRIVATE "${LAME_INCLUDE_DIR}")
+    target_link_libraries(dawdaw_engine PRIVATE "${LAME_LIBRARY}")
+else()
+    message(WARNING "LAME not found: the engine will build without mp3 export (brew install lame)")
+endif()
+
 # Offline checks of the audio code that needs no device or window. Run with: ctest --test-dir build/default
 enable_testing()
 juce_add_console_app(dawdaw_tests
@@ -67,6 +80,11 @@ target_sources(dawdaw_tests PRIVATE
     tests/SlicerTests.cpp
     tests/ExporterTests.cpp)
 target_compile_features(dawdaw_tests PRIVATE cxx_std_20)
+if (LAME_LIBRARY AND LAME_INCLUDE_DIR)
+    target_compile_definitions(dawdaw_tests PRIVATE DAWDAW_HAVE_MP3=1)
+    target_include_directories(dawdaw_tests PRIVATE "${LAME_INCLUDE_DIR}")
+    target_link_libraries(dawdaw_tests PRIVATE "${LAME_LIBRARY}")
+endif()
 target_link_libraries(dawdaw_tests PRIVATE
     juce::juce_audio_basics
     juce::juce_audio_devices
