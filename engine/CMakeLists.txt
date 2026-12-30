@@ -64,10 +64,13 @@ target_sources(dawdaw_tests PRIVATE
     tests/RecorderTests.cpp
     tests/LimiterTests.cpp
     tests/SliceTests.cpp
-    tests/SlicerTests.cpp)
+    tests/SlicerTests.cpp
+    tests/ExporterTests.cpp)
 target_compile_features(dawdaw_tests PRIVATE cxx_std_20)
 target_link_libraries(dawdaw_tests PRIVATE
     juce::juce_audio_basics
+    juce::juce_audio_devices
+    juce::juce_audio_formats
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags)
 add_test(NAME audio COMMAND dawdaw_tests)

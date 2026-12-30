@@ -1,5 +1,6 @@
 #include <tracktion_engine/tracktion_engine.h>
 
+#include "Exporter.h"
 #include "Mixer.h"
 #include "PatternGenerator.h"
 #include "Slicer.h"
@@ -312,6 +313,55 @@ void endTake (Mixer& mixer)
     for (const int slot : mixer.trimTake())
         emit ("clip " + std::to_string (track) + ' ' + std::to_string (slot) + " gone");
 }
+
+// The export of the song to a file, on a thread of its own so that "export cancel" and "quit" still get through. While it runs the
+// mixer is taken off the sound card: it is rendered by this thread instead (Mixer::renderOffline), and no other command is accepted.
+//   export progress <0..1>                      about every 2 %
+//   export done <path>                          or: export error <reason>, export cancelled
+class ExportJob : public juce::Thread
+{
+public:
+    ExportJob (Mixer& mixerToUse, juce::AudioDeviceManager& devicesToUse)
+        : juce::Thread ("export"), mixer (mixerToUse), devices (devicesToUse) {}
+    ~ExportJob() override { cancel(); stopThread (60000); }
+
+    bool busy() const { return isThreadRunning(); }
+    void cancel() { cancelled.store (true); }
+
+    /** Starts the export. The settings must already be checked. */
+    void start (Exporter::Settings settingsToUse)
+    {
+        stopThread (60000);
+        settings = std::move (settingsToUse);
+        cancelled.store (false);
+        startThread();
+    }
+
+private:
+    void run() override
+    {
+        devices.removeAudioCallback (&mixer); // from here on this thread is the audio thread
+        const auto error = Exporter::run (mixer, settings, [] (double p)
+        {
+            std::ostringstream line;
+            line << "export progress " << std::fixed << std::setprecision (3) << p;
+            emit (line.str());
+        }, cancelled);
+        devices.addAudioCallback (&mixer); // prepares the mixer for the sound card again
+
+        if (error.isEmpty())
+            emit ("export done " + settings.file.getFullPathName().toStdString());
+        else if (error == "cancelled")
+            emit ("export cancelled");
+        else
+            emit ("export error " + error.toStdString());
+    }
+
+    Mixer& mixer;
+    juce::AudioDeviceManager& devices;
+    Exporter::Settings settings;
+    std::atomic<bool> cancelled { false };
+};
 } // namespace
 
 // Commands arrive as one text line each on stdin:
@@ -370,6 +420,14 @@ void endTake (Mixer& mixer)
 //        "follow" also grows the song: when the clock reaches a bar past the last clip, that track gets a new empty clip there,
 //        so a take can run on bar after bar. When the take ends (record off, or transport stop) the empty clips it made at the
 //        end are deleted again ("clip <track> <slot> gone").
+//   export <wav|flac> <bits> <sample rate> <first bar> <last bar> <tail seconds> <path>
+//        writes the song from the first bar to the last (counting from 1, both included) to a file, as fast as the processor allows
+//        and without the sound card, then a tail of silence-to-be: the notes that still ring die away in it. wav takes 16, 24 or 32
+//        bits (32 is floating point), flac 16 or 24; the rate is 44100, 48000 or 96000. Mute, solo and the faders count; the
+//        metronome does not. Answers "ok export" at once, then "export progress <0..1>" and "export done <path>" (or
+//        "export error <reason>" / "export cancelled"). While it runs, every command but "export cancel" and "quit" is refused,
+//        and nothing is heard. The path comes from the app's main process, never from the renderer.
+//   export cancel                             stops it and removes the unfinished file
 //   buffer <samples>                          quit
 // Every command is answered with one line on stdout: "ok ..." or "error <reason>".
 int main()
@@ -394,6 +452,7 @@ int main()
     emit ("ready");
 
     PlayheadReporter playheads (mixer);
+    ExportJob exportJob (mixer, audioDevices);
 
     std::string line;
     while (std::getline (std::cin, line)) // returns false when stdin closes
@@ -404,6 +463,12 @@ int main()
 
         if (command.empty())
             continue;
+
+        if (exportJob.busy() && command != "export" && command != "quit")
+        {
+            emit ("error an export is running");
+            continue;
+        }
 
         // "track <n> <command> ..." aims a command at one track; the rest of the line is read as usual.
         Track* track = nullptr;
@@ -949,6 +1014,47 @@ int main()
             else
                 emit ("ok " + latencySummary (*audioDevices.getCurrentAudioDevice()));
         }
+        else if (command == "export")
+        {
+            std::string format;
+            in >> format;
+            if (format == "cancel")
+            {
+                exportJob.cancel();
+                emit ("ok export cancel");
+                continue;
+            }
+
+            Exporter::Settings settings;
+            int firstBar = 0;
+            int lastBar = 0;
+            std::string path;
+            if (! (in >> settings.bits >> settings.sampleRate >> firstBar >> lastBar >> settings.tailSeconds))
+            {
+                emit ("error export expects: <wav|flac> <bits> <rate> <first bar> <last bar> <tail seconds> <path>");
+                continue;
+            }
+            std::getline (in >> std::ws, path); // the rest of the line, spaces included
+            settings.format = format;
+            settings.startBar = firstBar - 1; // the protocol counts bars from 1, the mixer from 0
+            settings.endBar = lastBar;        // "last bar" is included
+            settings.file = juce::File (path);
+
+            if (exportJob.busy())
+                emit ("error an export is running");
+            else if (path.empty())
+                emit ("error export needs a path");
+            else if (const auto error = Exporter::check (settings); error.isNotEmpty())
+                emit ("error " + error.toStdString());
+            else
+            {
+                mixer.stop(); // the transport and any take end here, before the mixer leaves the sound card
+                endTake (mixer);
+                mixer.setRecording (false);
+                exportJob.start (std::move (settings));
+                emit ("ok export");
+            }
+        }
         else if (command == "quit")
         {
             emit ("ok");
@@ -960,6 +1066,8 @@ int main()
         }
     }
 
+    exportJob.cancel(); // an export still running must end before the mixer leaves the sound card for good
+    exportJob.stopThread (60000);
     mixer.allNotesOff();
     juce::Thread::sleep (300); // let the release tails finish before removing the callback
     audioDevices.removeAudioCallback (&mixer);

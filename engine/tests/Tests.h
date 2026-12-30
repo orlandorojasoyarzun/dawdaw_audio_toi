@@ -7,3 +7,4 @@ void runRecorderTests();
 void runLimiterTests();
 void runSliceTests();
 void runSlicerTests();
+void runExporterTests();

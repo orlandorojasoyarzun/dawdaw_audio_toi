@@ -301,6 +301,15 @@ public:
         triggers.addEvent (juce::MidiMessage::noteOff (1, note), offset);
     }
 
+    /** Stops every note at once, with no release, and forgets what was waiting to start. Only while no audio callback is running. */
+    void silence()
+    {
+        synth.allNotesOff (0, false);
+        triggers.clear();
+        incomingMidi.clear();
+        midi.reset (synth.getSampleRate());
+    }
+
     /** Call before audio starts, and again whenever the sample rate changes. Not from the audio thread. */
     void prepare (double sampleRate)
     {

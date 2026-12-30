@@ -12,6 +12,7 @@ int main()
     runLimiterTests();
     runSliceTests();
     runSlicerTests();
+    runExporterTests();
 
     if (failures == 0)
         std::printf ("ALL CHECKS PASSED\n");

@@ -13,6 +13,8 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <functional>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -214,6 +216,101 @@ public:
 
     void audioDeviceStopped() override {}
 
+    /** What to render offline: bars `startBar` (inclusive) to `endBar` (exclusive), counting from 0, at `sampleRate`, then
+        `tailSeconds` more with no new notes, so releases and filters die away. */
+    struct OfflineRange
+    {
+        double sampleRate = 44100.0;
+        int startBar = 0;
+        int endBar = 1;
+        double tailSeconds = 1.0;
+    };
+
+    /** Plays the song from `startBar` to `endBar` without the sound card, as fast as the processor allows, and hands every block to
+        `sink` (which returns false to stop). The sound is what the live mixer makes: faders, mute and solo, the voices and the
+        limiter; the metronome is left out. The transport must be stopped and the audio callback removed from the device while this
+        runs (it is the audio thread's job here); adding it again afterwards prepares the mixer for the device once more.
+        Returns false when `sink` stopped it. */
+    bool renderOffline (const OfflineRange& range, const std::function<bool (const juce::AudioBuffer<float>&, int)>& sink)
+    {
+        constexpr int blockSize = 512;
+        sampleRate = range.sampleRate;
+        limiter.setSampleRate (sampleRate);
+        scratch.setSize (2, maxBlock, false, false, true);
+        for (auto& t : tracks)
+        {
+            t->prepare (sampleRate);
+            t->silence(); // nothing left sounding from before
+        }
+
+        const bool metronome = metronomeOn.exchange (false);
+        clock.blockBpm = clock.requestedBpm.load();
+        playRequested.store (false);
+        stopRequested.store (false);
+        held.fill (-1);
+        heldTie.fill (false);
+        clickAt = -1;
+        clickRemaining = 0;
+
+        // The faders start where they are going, with no ramp from what the live mixer had.
+        bool anySolo = false;
+        for (const auto& s : soloed)
+            anySolo = anySolo || s.load();
+        for (size_t i = 0; i < tracks.size(); ++i)
+            lastGain[i] = (muted[i].load() || (anySolo && ! soloed[i].load())) ? 0.0f : toGain (volumeDb[i].load());
+        lastMasterGain = masterGain * toGain (masterDb.load());
+
+        running = true;
+        offlineEndBeat = static_cast<double> (range.endBar) * beatsPerBar; // no step from here on, whatever the rounding of the clock
+        beatPosition = static_cast<double> (range.startBar) * beatsPerBar;
+        nextStep = static_cast<long long> (range.startBar) * Pattern::numSteps;
+        if (range.startBar == 0)
+            for (auto& t : tracks) // as at play: a track with nothing to follow plays its sample once
+                if (t->hasSample() && ! t->hasClips() && ! t->pattern().any())
+                    t->triggerAt (startNote, startVelocity, 0);
+
+        const auto framesFor = [&] (double seconds) { return static_cast<long long> (std::llround (seconds * sampleRate)); };
+        const double secondsPerBeat = 60.0 / clock.blockBpm;
+        const long long songFrames = framesFor ((range.endBar - range.startBar) * beatsPerBar * secondsPerBeat);
+
+        juce::AudioBuffer<float> block (2, blockSize);
+        bool completed = true;
+        const auto render = [&] (long long frames)
+        {
+            for (long long done = 0; done < frames && completed;)
+            {
+                const int n = static_cast<int> (std::min<long long> (blockSize, frames - done));
+                clock.blockBpm = clock.requestedBpm.load();
+                block.clear();
+                processBlock (block, n);
+                completed = sink (block, n);
+                done += n;
+            }
+        };
+
+        render (songFrames);
+
+        // The song is over: let go of what is held, and keep rendering for the tail with no new notes.
+        running = false;
+        offlineEndBeat = std::numeric_limits<double>::max();
+        for (size_t i = 0; i < tracks.size(); ++i)
+            if (held[i] >= 0)
+                tracks[i]->releaseAt (held[i], 0);
+        held.fill (-1);
+        heldTie.fill (false);
+        render (framesFor (range.tailSeconds));
+
+        for (auto& t : tracks)
+            t->silence();
+        metronomeOn.store (metronome);
+        beatPosition = 0.0;
+        nextStep = 0;
+        beatsPlayed.store (0.0);
+        playingFlag.store (false);
+        return completed;
+    }
+
+
     // Runs on the audio thread, once per buffer. No allocation, no printing in here.
     void audioDeviceIOCallbackWithContext (const float* const*, int,
                                            float* const* output, int numOutputChannels,
@@ -255,6 +352,13 @@ public:
                     t->triggerAt (startNote, startVelocity, 0);
         }
 
+        processBlock (stereo, numSamples);
+    }
+
+private:
+    // One block of the mix, from the notes of this block to the limiter. The live callback and the offline render share it. Audio thread.
+    void processBlock (juce::AudioBuffer<float>& stereo, int numSamples)
+    {
         if (running)
             scheduleSteps (numSamples);
 
@@ -294,7 +398,6 @@ public:
             mixClickAndAdvance (stereo, numSamples);
     }
 
-private:
     static constexpr double stepBeats = 0.25; // a sixteenth note
     static constexpr double gate = 0.9;       // a note lasts this much of its step, then is released
 
@@ -389,7 +492,7 @@ private:
             }
         }
 
-        while (static_cast<double> (nextStep) * stepBeats < blockEnd)
+        while (static_cast<double> (nextStep) * stepBeats < blockEnd && static_cast<double> (nextStep) * stepBeats < offlineEndBeat)
         {
             const double beat = static_cast<double> (nextStep) * stepBeats;
             const int offset = offsetOf (beat, beatsPerSample, numSamples);
@@ -534,6 +637,7 @@ private:
     Limiter limiter;
     double sampleRate = 44100.0;
     bool running = false;
+    double offlineEndBeat = std::numeric_limits<double>::max(); // while rendering offline: the beat where the song ends
     double beatPosition = 0.0;  // beats since play, fractional, at the start of the block being rendered
     long long nextStep = 0;     // the next sixteenth to schedule, counted from play
     std::array<int, numTracks> held;            // the note each track's pattern is holding, or -1
