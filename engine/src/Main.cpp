@@ -88,6 +88,19 @@ void printLoadedSample (int track, const Track::LoadedSample& loaded)
 //          <filter attack s> <filter decay s> <filter sustain 0..1> <filter release s>
 //          <lfo destination 0 off|1 cutoff|2 pitch|3 volume> <lfo shape 0-5> <lfo amount 0..1> <lfo sync 0|1> <lfo rate Hz>
 //          <lfo division 0-7> <lfo phase 0..1>
+void printParams (int track, const SampleParams& params);
+
+// The slicer of a track, sent after every change of it, after a load and after an unload:
+//   slices <track> <on 0|1> <count> <the point where each slice begins, 0..1, in order>
+void printSlices (int track, const SampleParams& params)
+{
+    std::ostringstream out;
+    out << "slices " << track << ' ' << params.sliceOn.load() << ' ' << params.sliceCount.load() << std::fixed << std::setprecision (4);
+    for (const float point : params.slices())
+        out << ' ' << point;
+    emit (out.str());
+}
+
 void printParams (int track, const SampleParams& params)
 {
     std::ostringstream out;
@@ -316,6 +329,12 @@ void endTake (Mixer& mixer)
 //   track <n> unload                                        empty the track (answers "unloaded <n>")
 //   track <n> set <start|end|loopStart|loopEnd|tune|gain|loop|beats|attack|decay|sustain|release> <number>
 //        attack, decay and release are seconds (up to 5), sustain a level from 0 to 1: the volume envelope of every note
+//   track <n> set slice <0|1>                              the slicer on or off for this track (see "slices"; answers "slices ...")
+//   track <n> slices set <p1> <p2> ...                      replace the slice points (0..1 of the file; sorted, at most 32)
+//   track <n> slices add <position>      track <n> slices move <slice> <position>      track <n> slices delete <slice>
+//   track <n> slices clear
+//        each answers "slices <track> <on> <count> <points...>". With the slicer on, a note picks a slice (C4 the first, C#4 the
+//        second...), at the file's own pitch, until the next point (the last until END); other notes are silent
 //   track <n> set <filter|cutoff|resonance|filterAmount|filterAttack|filterDecay|filterSustain|filterRelease> <number>
 //        filter: 0 off, 1 low pass, 2 high pass, 3 band pass; cutoff in Hz (20 to 20000); resonance 0 to 1;
 //        filterAmount: how many octaves the filter's own ADSR (the filter* times and level) moves the cutoff, -8 to 8
@@ -504,6 +523,7 @@ int main()
             {
                 printLoadedSample (trackIndex, loaded);
                 printParams (trackIndex, track->parameters());
+                printSlices (trackIndex, track->parameters());
 
                 std::ostringstream reply;
                 reply << "ok loaded " << loaded.name.toStdString();
@@ -576,6 +596,7 @@ int main()
         {
             track->unload();
             printParams (trackIndex, track->parameters());
+            printSlices (trackIndex, track->parameters());
             emit ("unloaded " + std::to_string (trackIndex));
             emit ("ok unloaded");
         }
@@ -596,9 +617,70 @@ int main()
             else
             {
                 printParams (trackIndex, track->parameters());
+                if (name == "slice")
+                    printSlices (trackIndex, track->parameters());
                 std::ostringstream reply;
                 reply << "ok " << name << ' ' << applied; // the value after clamping, not the one asked for
                 emit (reply.str());
+            }
+        }
+        else if (command == "slices")
+        {
+            std::string what;
+            in >> what;
+            auto& params = track->parameters();
+            juce::String error;
+
+            if (what == "set")
+            {
+                std::vector<float> points;
+                for (double point = 0.0; in >> point;)
+                    points.push_back (static_cast<float> (point));
+                params.setSlices (std::move (points));
+            }
+            else if (what == "add")
+            {
+                double position = 0.0;
+                if (in >> position)
+                    error = params.addSlice (static_cast<float> (position));
+                else
+                    error = "slices add expects a position";
+            }
+            else if (what == "move")
+            {
+                int index = 0;
+                double position = 0.0;
+                double applied = 0.0;
+                if (in >> index >> position)
+                    error = params.moveSlice (index, static_cast<float> (position), applied);
+                else
+                    error = "slices move expects a slice number and a position";
+            }
+            else if (what == "delete")
+            {
+                int index = 0;
+                if (in >> index)
+                    error = params.deleteSlice (index);
+                else
+                    error = "slices delete expects a slice number";
+            }
+            else if (what == "clear")
+            {
+                params.setSlices ({});
+            }
+            else
+            {
+                error = "slices expects set, add, move, delete or clear";
+            }
+
+            if (error.isNotEmpty())
+            {
+                emit ("error " + error.toStdString());
+            }
+            else
+            {
+                printSlices (trackIndex, params);
+                emit ("ok slices");
             }
         }
         else if (command == "step")

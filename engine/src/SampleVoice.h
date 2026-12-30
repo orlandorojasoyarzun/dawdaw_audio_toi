@@ -54,6 +54,29 @@ public:
         // Kept so the pitch can be recomputed every block: turning the tune knob is heard at once.
         semitonesFromRoot = midiNote - sample->rootNote;
         sourcePosition = params.start.load() * sample->data.getNumSamples();
+        sliceStopFrame = -1.0;
+
+        // With the slicer on, the note picks a slice instead of a pitch: the first slice is the root note, the next one a
+        // semitone up. The slice plays at the file's own pitch, from its point to the next one (the last one to the end).
+        if (params.slicing())
+        {
+            const int index = midiNote - sample->rootNote;
+            const int count = params.sliceCount.load();
+            if (index < 0 || index >= count)
+            {
+                finish(); // no slice under this note: silence
+                return;
+            }
+
+            const double length = sample->data.getNumSamples();
+            const double from = params.slicePoints[static_cast<size_t> (index)].load();
+            double to = index + 1 < count ? params.slicePoints[static_cast<size_t> (index + 1)].load() : params.end.load();
+            if (to <= from)
+                to = 1.0; // END lies before the slice: play it to the end of the file
+            semitonesFromRoot = 0;
+            sourcePosition = from * length;
+            sliceStopFrame = to * length;
+        }
         noteVelocity = velocity;
 
         adsr.setSampleRate (getSampleRate());
@@ -104,8 +127,10 @@ public:
         params.effectiveLoop (loopFrom, loopTo); // inside start..end, so the loop never runs past either
         const double loopStartFrame = loopFrom * static_cast<double> (length);
         const double loopEndFrame = loopTo * static_cast<double> (length);
-        const bool looping = params.loop.load();
-        const double stopFrame = looping ? loopEndFrame : endFrame;
+        const bool slicing = sliceStopFrame >= 0.0; // a slice plays once: it never loops
+        const bool looping = ! slicing && params.loop.load();
+        const double stopFrame = slicing ? sliceStopFrame : looping ? loopEndFrame : endFrame;
+        const double sliceFadeFrames = 0.002 * sample->sourceSampleRate; // the end of a slice is faded, so that cutting it does not click
 
         // How many source samples to advance per output sample, before the note's pitch is applied.
         // Free: the file's own speed. With BEATS set: the part from start to end must last exactly
@@ -150,6 +175,8 @@ public:
             // The wave runs all the time, whatever it moves, so the phase is right when the destination is switched.
             wave = lfo.next (lfoCycles);
             float level = adsr.getNextSample() * blockGain;
+            if (slicing)
+                level *= static_cast<float> (std::clamp ((stopFrame - sourcePosition) / sliceFadeFrames, 0.0, 1.0));
             if (lfoDest == 3)
                 level *= Lfo::volumeFactor (lfoAmount, wave);
 
@@ -234,6 +261,7 @@ private:
     Lfo lfo;
     std::uint32_t noteCounter = 0; // a different seed for the random shape at every note
     double sourcePosition = 0.0;
+    double sliceStopFrame = -1.0; // where the slice being played ends, in frames; negative when not slicing
     int semitonesFromRoot = 0;
     float noteVelocity = 1.0f;
     std::atomic<float> position { -1.0f };

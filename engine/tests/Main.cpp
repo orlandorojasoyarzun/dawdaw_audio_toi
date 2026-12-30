@@ -10,6 +10,7 @@ int main()
     runLfoTests();
     runRecorderTests();
     runLimiterTests();
+    runSliceTests();
 
     if (failures == 0)
         std::printf ("ALL CHECKS PASSED\n");

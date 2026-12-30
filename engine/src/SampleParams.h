@@ -3,9 +3,11 @@
 #include <juce_core/juce_core.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <string>
+#include <vector>
 
 /** The knobs of the sampler. The command thread writes them, the audio thread reads them,
     so every value is an atomic: no locks, and a change is heard on the next audio block. */
@@ -52,6 +54,16 @@ struct SampleParams
     std::atomic<float> lfoRate { 1.0f };
     std::atomic<int> lfoDivision { 2 };
     std::atomic<float> lfoPhase { 0.0f };
+
+    // The slicer: `slicePoints` are where each slice begins (fractions of the file, in order, at most `maxSlices`). With `sliceOn`
+    // and at least one point, a note no longer sets the pitch but picks a slice: C4 (60) the first, C#4 the second and so on, at
+    // the file's own pitch, until the next point (the last one until `end`). A note with no slice plays nothing.
+    // The points belong to the file: loading another one clears them. Only the command thread changes them; the audio thread
+    // reads one count and one or two points when a note starts, so a change is heard on the next note.
+    static constexpr int maxSlices = 32;
+    std::atomic<int> sliceOn { 0 };
+    std::atomic<int> sliceCount { 0 };
+    std::array<std::atomic<float>, maxSlices> slicePoints {};
 
     // Two points can never touch: a region of zero length would stop the loop or the note.
     static constexpr float minRegion = 0.0005f;
@@ -102,6 +114,8 @@ struct SampleParams
         if (name == "lfoSync")        return storeInt (lfoSync, v != 0.0f ? 1 : 0, applied);
         if (name == "lfoDivision")    return storeInt (lfoDivision, juce::jlimit (0, 7, static_cast<int> (std::lround (v))), applied);
 
+        if (name == "slice")          return storeInt (sliceOn, v != 0.0f ? 1 : 0, applied);
+
         if (name == "filter")
         {
             const int type = juce::jlimit (0, 3, static_cast<int> (std::lround (v)));
@@ -136,6 +150,76 @@ struct SampleParams
         }
     }
 
+    /** True when notes pick slices: the switch is on and there is something to pick. */
+    bool slicing() const { return sliceOn.load() != 0 && sliceCount.load() > 0; }
+
+    /** The points, in order. Command thread. */
+    std::vector<float> slices() const
+    {
+        std::vector<float> points;
+        for (int i = 0, n = sliceCount.load(); i < n; ++i)
+            points.push_back (slicePoints[static_cast<size_t> (i)].load());
+        return points;
+    }
+
+    /** Replaces all the points: sorted, kept inside 0..1, those too close to the one before dropped, the first `maxSlices` kept.
+        Command thread. */
+    void setSlices (std::vector<float> points)
+    {
+        std::sort (points.begin(), points.end());
+        std::vector<float> kept;
+        for (float p : points)
+        {
+            p = juce::jlimit (0.0f, 1.0f - minRegion, p);
+            if (kept.size() < static_cast<size_t> (maxSlices) && (kept.empty() || p - kept.back() >= minRegion * 0.99f))
+                kept.push_back (p);
+        }
+
+        // Points first when there are more, the count first when there are fewer: the audio thread never reads past what is written.
+        const int count = static_cast<int> (kept.size());
+        if (count < sliceCount.load())
+            sliceCount.store (count);
+        for (int i = 0; i < count; ++i)
+            slicePoints[static_cast<size_t> (i)].store (kept[static_cast<size_t> (i)]);
+        sliceCount.store (count);
+    }
+
+    /** Adds a point where it belongs. Returns an error when there are `maxSlices` already. Command thread. */
+    juce::String addSlice (float position)
+    {
+        auto points = slices();
+        if (static_cast<int> (points.size()) >= maxSlices)
+            return "at most " + juce::String (maxSlices) + " slices";
+        points.push_back (position);
+        setSlices (std::move (points));
+        return {};
+    }
+
+    /** Moves point `index` to `position`, never past its neighbours, so that the numbers of the slices stay put while dragging.
+        Returns the place it went to in `applied`. Command thread. */
+    juce::String moveSlice (int index, float position, double& applied)
+    {
+        auto points = slices();
+        if (index < 0 || index >= static_cast<int> (points.size()))
+            return "no such slice: " + juce::String (index);
+        const float low = index > 0 ? points[static_cast<size_t> (index - 1)] + minRegion : 0.0f;
+        const float high = index + 1 < static_cast<int> (points.size()) ? points[static_cast<size_t> (index + 1)] - minRegion : 1.0f - minRegion;
+        points[static_cast<size_t> (index)] = juce::jlimit (low, std::max (low, high), position);
+        applied = points[static_cast<size_t> (index)];
+        setSlices (std::move (points));
+        return {};
+    }
+
+    juce::String deleteSlice (int index)
+    {
+        auto points = slices();
+        if (index < 0 || index >= static_cast<int> (points.size()))
+            return "no such slice: " + juce::String (index);
+        points.erase (points.begin() + index);
+        setSlices (std::move (points));
+        return {};
+    }
+
     /** A new file has new positions and its own length in beats; tune, gain and the loop switch stay as the user left them. */
     void resetRegion()
     {
@@ -144,6 +228,7 @@ struct SampleParams
         loopStart.store (0.0f);
         loopEnd.store (1.0f);
         beats.store (0.0f); // a length in beats belongs to one file
+        sliceCount.store (0); // so do the slices; the switch stays as the user left it
     }
 
 private:
