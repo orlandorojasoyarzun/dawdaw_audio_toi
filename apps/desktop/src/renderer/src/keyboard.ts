@@ -20,6 +20,8 @@ export interface EditorControls {
   randomize(): void;
   /** N: picks the next setting of the random generator. */
   nextGeneratorField(step?: number): void;
+  /** The SL tab's keys: S the slicer on or off, G the next grid (1/4, 1/8, 1/16), T detects the hits, I the magnet, C clears every point. Do nothing elsewhere. */
+  sliceKey(key: "toggle" | "grid" | "detect" | "snap" | "clear"): void;
   /** , and .: changes the selected generator setting; Shift takes a bigger step. */
   changeGenerator(direction: 1 | -1, coarse: boolean): void;
   /** Backspace on the Arrangement screen: switches the whole pattern of the track off. */
@@ -207,6 +209,12 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
 
     if (event.code === "KeyN" || event.code === "KeyB") {
       editor.nextGeneratorField(event.code === "KeyN" ? 1 : -1);
+      return;
+    }
+
+    // The SL tab's own keys (they do nothing on the other screens).
+    if (event.code === "KeyS" || event.code === "KeyG" || event.code === "KeyT" || event.code === "KeyI" || event.code === "KeyC") {
+      editor.sliceKey(event.code === "KeyS" ? "toggle" : event.code === "KeyG" ? "grid" : event.code === "KeyT" ? "detect" : event.code === "KeyC" ? "clear" : "snap");
       return;
     }
 

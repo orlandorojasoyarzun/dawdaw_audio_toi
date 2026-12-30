@@ -1,6 +1,6 @@
 import type { SamplerParams } from "../../shared/sample.ts";
 
-export type ParamKind = "position" | "semitones" | "decibels" | "switch" | "beats" | "envelope" | "filter" | "lfo";
+export type ParamKind = "position" | "semitones" | "decibels" | "switch" | "beats" | "envelope" | "filter" | "lfo" | "slice";
 
 /** One button of the parameter bar: which engine parameter it drives and how far a key press moves it. */
 export interface ParamTab {
@@ -45,7 +45,33 @@ export const PARAM_TABS: readonly ParamTab[] = [
   { label: "FLT", engineName: "", kind: "filter", fine: 0, coarse: 0, read: () => 0 },
   // And for the LFO: six values (see LFO_FIELDS).
   { label: "LFO", engineName: "", kind: "lfo", fine: 0, coarse: 0, read: () => 0 },
+  // The slicer: its points, grid and detector are on one panel (see the SLICE_* in layout.ts).
+  { label: "SL", name: "SLICER", engineName: "", kind: "slice", fine: 0.001, coarse: 0.01, read: () => 0 },
 ];
+
+/** The index of the SL button in PARAM_TABS. */
+export const SLICE_TAB = PARAM_TABS.findIndex((tab) => tab.kind === "slice");
+
+/** The note of the first slice: the sample's root note, as in the engine (SampleSound::rootNote). */
+export const SLICE_FIRST_NOTE = 60;
+
+/** The divisions of the beat the grid buttons make: a quarter, an eighth and a sixteenth note. */
+export const SLICE_GRIDS = [4, 8, 16] as const;
+
+/** The points of a grid of quarters (4), eighths (8) or sixteenths (16) between start and end, as the engine's Slicer::gridPoints
+    makes them: that part lasts `beats` beats, or, with BEATS off, as many as its length in seconds makes at `bpm`. The slicer's
+    SNAP uses it to know where the magnet is. Keep the two in step. */
+export function sliceGrid(params: SamplerParams, fileSeconds: number, bpm: number, division: number): number[] {
+  const noteBeats = 4 / division;
+  const totalBeats = params.beats > 0 ? params.beats : ((params.end - params.start) * fileSeconds * bpm) / 60;
+  const points: number[] = [];
+  for (let i = 0; i < 32; i++) {
+    const at = i * noteBeats;
+    if (at > totalBeats - 1e-6) break;
+    points.push(params.start + ((params.end - params.start) * at) / totalBeats);
+  }
+  return points;
+}
 
 /** The index of the ENV button in PARAM_TABS. */
 export const ENVELOPE_TAB = PARAM_TABS.findIndex((tab) => tab.kind === "envelope");
@@ -198,9 +224,11 @@ export const DEFAULT_PARAMS: SamplerParams = {
   lfoRate: 1,
   lfoDivision: 2,
   lfoPhase: 0,
+  slice: false,
+  slices: [],
 };
 
-const DECIMALS: Record<ParamKind, number> = { position: 4, semitones: 2, decibels: 1, switch: 0, beats: 2, envelope: 3, filter: 3, lfo: 3 };
+const DECIMALS: Record<ParamKind, number> = { position: 4, semitones: 2, decibels: 1, switch: 0, beats: 2, envelope: 3, filter: 3, lfo: 3, slice: 0 };
 
 /** Shift on the BEATS button: the next power of two above or below, so a loop goes 4, 8, 16, 32.
     Going down from 1 switches the feature off (0). */
@@ -218,7 +246,7 @@ export function stepBeats(beats: number, direction: 1 | -1): number {
 /** The command that moves `tab` one step from where it is now. The engine clamps it to the valid range. */
 export function stepCommand(tab: ParamTab, params: SamplerParams, direction: 1 | -1, coarse: boolean): string {
   if (tab.kind === "switch") return `set ${tab.engineName} ${tab.read(params) ? 0 : 1}`;
-  if (tab.kind === "envelope" || tab.kind === "filter" || tab.kind === "lfo") return ""; // moved with stepEnvelope, stepFilter or stepLfo, which know which value
+  if (tab.kind === "envelope" || tab.kind === "filter" || tab.kind === "lfo" || tab.kind === "slice") return ""; // moved with stepEnvelope, stepFilter or stepLfo, which know which value
 
   if (tab.kind === "beats" && coarse) return `set ${tab.engineName} ${stepBeats(tab.read(params), direction).toFixed(2)}`;
 

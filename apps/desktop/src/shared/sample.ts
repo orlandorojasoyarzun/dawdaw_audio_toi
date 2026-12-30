@@ -50,7 +50,14 @@ export interface SamplerParams {
   lfoRate: number;
   lfoDivision: number;
   lfoPhase: number;
+  /** The slicer: with it on, a note picks a slice (C4 the first, C#4 the second...) instead of a pitch. `slices` are where each
+      one begins, fractions of the file in ascending order, at most MAX_SLICES. */
+  slice: boolean;
+  slices: number[];
 }
+
+/** How many slice points a track can have. */
+export const MAX_SLICES = 32;
 
 /** The engine's clock, as it reports it. Bars and beats count from 1, in 4/4. */
 export interface Transport {

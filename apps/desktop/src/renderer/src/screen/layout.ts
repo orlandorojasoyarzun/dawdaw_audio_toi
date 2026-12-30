@@ -1,7 +1,7 @@
 // Where things are on the editor screen. Drawing and mouse hit-testing both read this, so a
 // button or marker is clickable exactly where it is drawn. Pure data and functions, no DOM.
 import type { LoadedSample, SamplerParams, Transport } from "../../../shared/sample.ts";
-import { DEFAULT_PARAMS, effectiveLoop, ENVELOPE_TAB, FILTER_TAB, LFO_DIVISION_BEATS, LFO_DIVISIONS, LFO_MAX_RATE, LFO_MIN_RATE, LFO_TAB, PARAM_TABS, type ParamTab } from "../parameters.ts";
+import { DEFAULT_PARAMS, effectiveLoop, ENVELOPE_TAB, FILTER_TAB, LFO_DIVISION_BEATS, LFO_DIVISIONS, LFO_MAX_RATE, LFO_MIN_RATE, LFO_TAB, PARAM_TABS, SLICE_TAB, type ParamTab } from "../parameters.ts";
 import { STATUS_ROW, TRANSPORT_COL, TRANSPORT_WIDTH } from "./status.ts";
 import { CELL_H, CELL_W, SCREEN_W } from "./theme.ts";
 
@@ -25,6 +25,15 @@ export interface EditorView {
   fltField: number;
   /** Index into LFO_FIELDS of the LFO value the LFO button moves. */
   lfoField: number;
+  /** The slice the keyboard moves, 0-based (the slicer's SL tab). */
+  sliceSel: number;
+  /** The button of the SL tab the keyboard is on (an index into SLICE_BUTTONS), or -1 while it is on the slices. N and B walk the
+      buttons first and then the slices, in one cycle. */
+  sliceButtonFocus: number;
+  /** The magnet of the slicer: 0 off, or 4, 8, 16 for a grid of quarters, eighths or sixteenths. */
+  sliceSnap: number;
+  /** How sensitive the detector of hits is, 0..1. */
+  sliceSens: number;
 }
 
 // The waveform is drawn one pixel column per step, inside a one-cell margin on each side.
@@ -84,7 +93,8 @@ export function tabLabel(tab: ParamTab, params: SamplerParams): string {
   if (tab.kind === "envelope") return "ENV";
   if (tab.kind === "filter") return "FLT";
   if (tab.kind === "lfo") return "LFO";
-  if (tab.kind === "beats") return `BEATS:${(params.beats > 0 ? String(params.beats) : "--").padStart(4)}`;
+  // Three characters for the number, with no zero before the point (.25), so the whole bar leaves room for the SL button.
+  if (tab.kind === "beats") return `BEATS:${(params.beats > 0 ? String(params.beats).replace(/^0\./, ".") : "--").padStart(3)}`;
   return tab.label;
 }
 
@@ -104,7 +114,6 @@ export function tabSpans(): TabSpan[] {
     const width = tabLabel(tab, DEFAULT_PARAMS).length + 2;
     spans.push({ tab: i, col, width });
     col += width + 1;
-    if (i === 3) col += 2;
   }
   return spans;
 }
@@ -509,7 +518,40 @@ export function filterFromPointer(view: EditorView, handle: number, x: number, y
   }
 }
 
+// The SL tab: two rows of buttons over the waveform, the slice numbers on the row under them, then the waveform with the points.
+export const SLICE_ROW_BUTTONS = 2;
+export const SLICE_ROW_OPTIONS = 3;
+export const SLICE_ROW_NUMBERS = 4;
+export const SLICE_PLOT = { x: WAVE_X, w: WAVE_W, top: MAIN.y + 3 * CELL_H, bottom: MAIN.y + MAIN.h - CELL_H - 2 };
+export type SliceButtonId = "on" | "grid4" | "grid8" | "grid16" | "detect" | "snap" | "clear" | "sensDown" | "sensUp";
+/** The buttons of the SL tab: where each starts (in cells), the row, and the text; `snap` is drawn with its state, in a fixed width. */
+export const SLICE_BUTTONS: readonly { id: SliceButtonId; row: number; col: number; label: string }[] = [
+  { id: "on", row: SLICE_ROW_BUTTONS, col: 1, label: "[SLICER]" },
+  { id: "grid4", row: SLICE_ROW_BUTTONS, col: 16, label: "[1/4]" },
+  { id: "grid8", row: SLICE_ROW_BUTTONS, col: 22, label: "[1/8]" },
+  { id: "grid16", row: SLICE_ROW_BUTTONS, col: 28, label: "[1/16]" },
+  { id: "detect", row: SLICE_ROW_BUTTONS, col: 36, label: "[TRAN]" },
+  { id: "snap", row: SLICE_ROW_OPTIONS, col: 1, label: "[SNAP:OFF] " },
+  { id: "clear", row: SLICE_ROW_OPTIONS, col: 14, label: "[CLEAR]" },
+  { id: "sensDown", row: SLICE_ROW_OPTIONS, col: 41, label: "[-]" },
+  { id: "sensUp", row: SLICE_ROW_OPTIONS, col: 49, label: "[+]" },
+];
+
+/** Which slice the pointer is on: the nearest point within a few pixels, or null. */
+export function slicePointAt(points: readonly number[], x: number): number | null {
+  let best: { index: number; distance: number } | null = null;
+  for (const [index, point] of points.entries()) {
+    const distance = Math.abs(x - markerX(point));
+    if (distance <= GRAB_DISTANCE && (!best || distance < best.distance)) best = { index, distance };
+  }
+  return best ? best.index : null;
+}
+
 export type Hit =
+  /** The SL tab: a button, a point to grab (its number), or an empty spot of the waveform where a click adds one. */
+  | { kind: "sliceButton"; id: SliceButtonId }
+  | { kind: "slicePoint"; index: number }
+  | { kind: "sliceAdd" }
   /** `other` is a second handle sitting on the same spot (attack and decay overlap while the decay is 0). */
   | { kind: "envelope"; handle: number; other?: number; filter?: boolean; top?: boolean }
   /** The ENV tab's buttons that pick which envelope is edited. */
@@ -564,6 +606,16 @@ export function hitTest(view: EditorView, x: number, y: number): Hit | null {
     const spot = editor.points[[1, 2, 4][near.handle]!]!;
     const other = [1, 2, 4].findIndex((point, handle) => handle !== near!.handle && Math.abs(editor.points[point]!.x - spot.x) <= 3 && Math.abs(editor.points[point]!.y - spot.y) <= 3);
     return other >= 0 ? { kind: "envelope", handle: near.handle, other, filter: editor.filter, top: true } : { kind: "envelope", handle: near.handle, filter: editor.filter, top: true };
+  }
+  // On the SL tab the main panel is the slicer's: its buttons, then the waveform where points are grabbed or added.
+  if (view.tab === SLICE_TAB && inPanel(MAIN)) {
+    if (row === SLICE_ROW_BUTTONS || row === SLICE_ROW_OPTIONS) {
+      const button = SLICE_BUTTONS.find((b) => b.row === row && col >= b.col && col < b.col + b.label.length);
+      return button ? { kind: "sliceButton", id: button.id } : null;
+    }
+    if (row < SLICE_ROW_NUMBERS || y > SLICE_PLOT.bottom + 2) return null;
+    const index = slicePointAt(view.params.slices, x);
+    return index !== null ? { kind: "slicePoint", index } : { kind: "sliceAdd" };
   }
   // On the LFO tab the main panel is the LFO's: its buttons, the rate slider or divisions, and the wave.
   if (view.tab === LFO_TAB && inPanel(MAIN)) {

@@ -1,5 +1,5 @@
 import { PARAM_TABS } from "./parameters.ts";
-import { type EditorView, hitTest, xToFraction } from "./screen/layout.ts";
+import { type EditorView, hitTest, type SliceButtonId, xToFraction } from "./screen/layout.ts";
 import { SCREEN_H, SCREEN_W } from "./screen/theme.ts";
 
 /** What the mouse can ask of the screen. The window supplies the state and does the work. */
@@ -52,6 +52,15 @@ export interface MouseControls {
   dragLfoWave(x: number, y: number, begin: boolean): void;
   /** The LFO's rate slider was grabbed or dragged to a screen x. */
   setLfoRate(x: number): void;
+  /** A button of the SL tab was clicked. */
+  sliceButton(id: SliceButtonId): void;
+  /** The waveform of the SL tab was pressed at a screen x: on the point `index`, or (null) on empty waveform, where a point is added.
+      Returns the slice to drag, or null when there is none (no sample). */
+  pressSlice(index: number | null, x: number): number | null;
+  /** The slice being dragged goes to a screen x. */
+  dragSlice(index: number, x: number): void;
+  /** A double click on a slice point: remove it. */
+  deleteSlice(index: number): void;
 }
 
 /** Wires the mouse to the canvas. Returns a function that removes the listeners. */
@@ -72,6 +81,7 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
   // (mostly sideways moves the first, mostly up or down the second).
   let draggingOther = false;
   let draggingModal = false;
+  let draggingSlice: { index: number; lastX: number } | null = null;
   let draggingCutoff: { lastX: number; lastY: number } | null = null;
   let draggingLfo: { what: "wave" | "rate"; lastX: number; lastY: number } | null = null;
   let draggingHandle: { handle: number; filter: boolean; top: boolean; press: { x: number; y: number }; first: boolean; lastX: number; lastY: number; pending?: { other: number; fromX: number; fromY: number } } | null = null;
@@ -165,6 +175,18 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
       case "envTarget":
         controls.setEnvTarget(hit.filter);
         break;
+      case "sliceButton":
+        controls.sliceButton(hit.id);
+        break;
+      case "slicePoint":
+      case "sliceAdd": {
+        const index = controls.pressSlice(hit.kind === "slicePoint" ? hit.index : null, x);
+        if (index !== null) {
+          draggingSlice = { index, lastX: Math.round(x) };
+          canvas.setPointerCapture(event.pointerId);
+        }
+        break;
+      }
       case "lfoButton":
         controls.setLfo(hit.name, hit.value);
         break;
@@ -211,6 +233,14 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
       drag(x);
       return;
     }
+    if (draggingSlice) {
+      const px = Math.round(x);
+      if (px !== draggingSlice.lastX) {
+        draggingSlice.lastX = px; // one command per pixel moved
+        controls.dragSlice(draggingSlice.index, px);
+      }
+      return;
+    }
     if (draggingHandle) {
       dragHandle(x, y);
       return;
@@ -224,12 +254,13 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
       return;
     }
     const hit = hitTest(controls.view(), x, y);
-    canvas.style.cursor = hit?.kind === "marker" ? "ew-resize" : hit?.kind === "envelope" || hit?.kind === "cutoff" || hit?.kind === "lfoWave" ? "move" : hit?.kind === "lfoRate" ? "ew-resize" : hit ? "pointer" : "default";
+    canvas.style.cursor = hit?.kind === "marker" || hit?.kind === "slicePoint" ? "ew-resize" : hit?.kind === "sliceAdd" ? "crosshair" : hit?.kind === "envelope" || hit?.kind === "cutoff" || hit?.kind === "lfoWave" ? "move" : hit?.kind === "lfoRate" ? "ew-resize" : hit ? "pointer" : "default";
   };
 
   const end = () => {
     dragging = null;
     draggingHandle = null;
+    draggingSlice = null;
     draggingCutoff = null;
     draggingLfo = null;
     if (draggingOther) controls.releaseOther();
@@ -239,8 +270,14 @@ export function installMouse(canvas: HTMLCanvasElement, controls: MouseControls)
   };
 
   const doubleClick = (event: MouseEvent) => {
-    if (event.button !== 0 || controls.blocked() || controls.modal() || controls.enabled()) return;
+    if (event.button !== 0 || controls.blocked() || controls.modal()) return;
     const box = canvas.getBoundingClientRect();
+    if (controls.enabled()) {
+      // On the SL tab, a double click on a point removes it.
+      const hit = hitTest(controls.view(), ((event.clientX - box.left) * SCREEN_W) / box.width, ((event.clientY - box.top) * SCREEN_H) / box.height);
+      if (hit?.kind === "slicePoint") controls.deleteSlice(hit.index);
+      return;
+    }
     controls.doubleClickOther(((event.clientX - box.left) * SCREEN_W) / box.width, ((event.clientY - box.top) * SCREEN_H) / box.height);
   };
 

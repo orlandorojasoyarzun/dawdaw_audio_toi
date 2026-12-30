@@ -8,7 +8,7 @@ const KEY_WIDTH = 12;
 
 /** Every page of the list, each as two columns of sections. `mod` is the key that opens menus on this system: CMD or CTRL. */
 function pages(mod: string): readonly { title: string; columns: readonly (readonly Section[])[] }[] {
-  return [{ title: " SHORTCUTS ", columns: keyboardColumns(mod) }, { title: " MOUSE ", columns: mouseColumns() }];
+  return [{ title: " SHORTCUTS ", columns: keyboardColumns(mod) }, { title: " MOUSE ", columns: mouseColumns() }, { title: " SLICER (SL BUTTON, SAMPLE SCREEN) ", columns: slicerColumns() }];
 }
 
 /** The keyboard page. */
@@ -45,6 +45,12 @@ function keyboardColumns(mod: string): readonly (readonly Section[])[] {
           ["LEFT/RIGHT", "SELECT CHANNEL"],
           ["UP/DOWN", "VOLUME (1 DB)"],
           ["SHIFT/ALT", "6 DB / 0.1 DB"],
+        ],
+      ],
+      [
+        "SLICER (SL BUTTON)",
+        [
+          ["S G T I C", "SEE PAGE 3"],
         ],
       ],
     ],
@@ -130,6 +136,48 @@ function mouseColumns(): readonly (readonly Section[])[] {
           ["CLICK", "STEP ON/OFF"],
           ["DRAG", "PAINT ON/OFF"],
           ["DRAG UP/DN", "VELOCITY OF A STEP"],
+        ],
+      ],
+    ],
+  ];
+}
+
+/** The slicer page: what the SL button of the Sample screen does. */
+function slicerColumns(): readonly (readonly Section[])[] {
+  return [
+    [
+      [
+        "KEYBOARD",
+        [
+          ["S", "SLICER ON / OFF"],
+          ["G", "GRID: 1/4 1/8 1/16"],
+          ["T", "FIND THE HITS"],
+          ["C", "CLEAR ALL POINTS"],
+          [", / .", "TRAN SENSITIVITY"],
+          ["I", "MAGNET: NEXT GRID"],
+          ["N / B", "BUTTONS, THEN SLICES"],
+          ["UP/DN", "MOVE POINT (+SHIFT)"],
+          ["ENTER", "PRESS / ADD A POINT"],
+          ["BACKSPACE", "REMOVE THE POINT"],
+        ],
+      ],
+    ],
+    [
+      [
+        "MOUSE",
+        [
+          ["CLICK", "WAVE: ADD A POINT"],
+          ["DRAG", "A POINT: MOVE IT"],
+          ["2X CLICK", "A POINT: REMOVE IT"],
+          ["CLICK", "THE BUTTONS"],
+        ],
+      ],
+      [
+        "PLAYING SLICES",
+        [
+          ["C4", "SLICE 1, OWN PITCH"],
+          ["C#4, D4...", "SLICE 2, 3... (32)"],
+          ["", "ENDS AT NEXT POINT"],
         ],
       ],
     ],

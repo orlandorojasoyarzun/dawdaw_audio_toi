@@ -1,6 +1,6 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
-import { MAX_BARS, MAX_BPM, MAX_CLIPS, MAX_VOLUME_DB, MIN_BPM, MIN_VOLUME_DB, PATTERN_STEPS, TRACK_COUNT, type Clip, type Pattern, type SamplerParams } from "../shared/sample";
+import { MAX_BARS, MAX_BPM, MAX_CLIPS, MAX_SLICES, MAX_VOLUME_DB, MIN_BPM, MIN_VOLUME_DB, PATTERN_STEPS, TRACK_COUNT, type Clip, type Pattern, type SamplerParams } from "../shared/sample";
 
 /** One track of a project, as it is kept in memory and as it is written to the file. */
 export interface ProjectTrack {
@@ -24,10 +24,10 @@ export interface Project {
 }
 
 const FORMAT = "dawdaw-project";
-const VERSION = 5; // 5 added the LFO, 4 the filter, 3 the envelope, 2 the clips; older files simply lack them
+const VERSION = 6; // 6 added the slicer, 5 the LFO, 4 the filter, 3 the envelope, 2 the clips; older files simply lack them
 export const PROJECT_EXTENSION = "dawdaw";
 
-export const DEFAULT_PARAMS: SamplerParams = { start: 0, end: 1, loopStart: 0, loopEnd: 1, loop: false, tune: 0, gainDb: 0, beats: 0, attack: 0.002, decay: 0, sustain: 1, release: 0.08, filter: 0, cutoff: 1000, resonance: 0.2, filterAmount: 0, filterAttack: 0.002, filterDecay: 0.25, filterSustain: 0, filterRelease: 0.1, lfoDest: 0, lfoShape: 0, lfoAmount: 0.5, lfoSync: false, lfoRate: 1, lfoDivision: 2, lfoPhase: 0 };
+export const DEFAULT_PARAMS: SamplerParams = { start: 0, end: 1, loopStart: 0, loopEnd: 1, loop: false, tune: 0, gainDb: 0, beats: 0, attack: 0.002, decay: 0, sustain: 1, release: 0.08, filter: 0, cutoff: 1000, resonance: 0.2, filterAmount: 0, filterAttack: 0.002, filterDecay: 0.25, filterSustain: 0, filterRelease: 0.1, lfoDest: 0, lfoShape: 0, lfoAmount: 0.5, lfoSync: false, lfoRate: 1, lfoDivision: 2, lfoPhase: 0, slice: false, slices: [] };
 
 /** A project with nothing in it: the state the app starts in. */
 export function emptyProject(): Project {
@@ -76,6 +76,8 @@ export function serialize(project: Project, folder: string): string {
       lfoRate: track.params.lfoRate,
       lfoDivision: track.params.lfoDivision,
       lfoPhase: track.params.lfoPhase,
+      slice: track.params.slice,
+      slices: track.params.slices,
       volume: track.volumeDb,
       muted: track.muted,
       length: track.pattern.length,
@@ -174,12 +176,20 @@ function parseTrack(raw: Record<string, unknown>, folder: string): ProjectTrack 
       lfoRate: number(raw["lfoRate"], 0.05, 20, DEFAULT_PARAMS.lfoRate),
       lfoDivision: Math.round(number(raw["lfoDivision"], 0, 7, DEFAULT_PARAMS.lfoDivision)),
       lfoPhase: number(raw["lfoPhase"], 0, 1, DEFAULT_PARAMS.lfoPhase),
+      slice: raw["slice"] === true,
+      slices: parseSlices(raw["slices"]),
     },
     volumeDb: number(raw["volume"], MIN_VOLUME_DB, MAX_VOLUME_DB, 0),
     muted: raw["muted"] === true,
     pattern,
     clips,
   };
+}
+
+/** The slice points of a file: numbers inside 0..1, in order, none repeated, at most MAX_SLICES. The engine would tidy them too. */
+function parseSlices(raw: unknown): number[] {
+  const points = (Array.isArray(raw) ? (raw as unknown[]) : []).filter((p): p is number => typeof p === "number" && Number.isFinite(p)).map((p) => Math.min(1, Math.max(0, p)));
+  return [...new Set(points)].sort((a, b) => a - b).slice(0, MAX_SLICES);
 }
 
 function parsePattern(rawLength: unknown, rawSteps: unknown): Pattern {

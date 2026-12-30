@@ -1,6 +1,7 @@
 import type { LoadedSample } from "../../../shared/sample.ts";
-import { ENVELOPE_FIELDS, ENVELOPE_TAB, ENV_FILTER_FIELDS, FILTER_FIELDS, FILTER_TAB, LFO_CUTOFF_OCTAVES, LFO_DIVISION_BEATS, LFO_DIVISIONS, LFO_FIELDS, PARAM_TABS } from "../parameters.ts";
+import { ENVELOPE_FIELDS, ENVELOPE_TAB, ENV_FILTER_FIELDS, FILTER_FIELDS, FILTER_TAB, LFO_CUTOFF_OCTAVES, SLICE_FIRST_NOTE, LFO_DIVISION_BEATS, LFO_DIVISIONS, LFO_FIELDS, PARAM_TABS } from "../parameters.ts";
 import type { Framebuffer } from "./gfx.ts";
+import { noteName } from "./piano.ts";
 import {
   type EditorView,
   MAIN,
@@ -34,6 +35,9 @@ import {
   WAVE_W,
   WAVE_X,
   markerX,
+  SLICE_BUTTONS,
+  SLICE_PLOT,
+  SLICE_ROW_NUMBERS,
   tabLabel,
   tabSpans,
   visibleMarkers,
@@ -273,6 +277,71 @@ function drawLfoPanel(fb: Framebuffer, view: EditorView): void {
   fb.text(COLS - length.length - 2, 19, length, SHADOW);
 }
 
+/** The slicer over the main panel of the SL tab: the buttons, the slice numbers, and the waveform with a line where each slice
+    begins. Click on the waveform adds a point, drag moves one; the selected one is drawn thicker, with its slice shaded. */
+function drawSlicePanel(fb: Framebuffer, view: EditorView): void {
+  const { params, sample, sliceSel, sliceSnap, sliceSens, sliceButtonFocus } = view;
+  const { top, bottom } = SLICE_PLOT;
+
+  for (const [index, b] of SLICE_BUTTONS.entries()) {
+    const label = b.id === "snap" ? `[SNAP:${sliceSnap ? `1/${sliceSnap}` : "OFF"}]`.padEnd(b.label.length) : b.label;
+    const on = (b.id === "on" && params.slice) || (b.id === "snap" && sliceSnap !== 0);
+    fb.text(b.col, b.row, label, on ? PAPER : INK, on ? INK : undefined);
+    // The button the keyboard is on: a box around it.
+    if (index === sliceButtonFocus) fb.frame(b.col * CELL_W - 2, b.row * CELL_H, b.label.length * CELL_W + 4, CELL_H, INK);
+  }
+  fb.text(11, 2, "GRID", SHADOW);
+  fb.text(36, 3, "SENS", SHADOW);
+  fb.text(45, 3, `${Math.round(sliceSens * 100)}%`.padEnd(4), INK);
+
+  fb.frame(0, top - 1, SCREEN_W, bottom - top + 3, SHADOW);
+  const points = params.slices;
+  const selected = Math.min(sliceSel, points.length - 1);
+  if (selected >= 0) {
+    // The selected slice, lightly shaded under the waveform, from its point to the next one (the last to the end).
+    const from = markerX(points[selected]!);
+    const to = markerX(selected + 1 < points.length ? points[selected + 1]! : params.end);
+    fb.dither(from, top, Math.max(1, to - from), bottom - top + 1, GRID);
+  }
+  if (sample) drawWave(fb, sample, top, bottom - top + 1);
+  else fb.dottedH(WAVE_X, Math.round((top + bottom) / 2), WAVE_W, GRID);
+  drawPlayheads(fb, view.playheads, top, bottom - top + 1); // where each sounding note is, passing over the slices
+
+  // The numbers sit on the row above the waveform; one that would land on the next is left out, except the selected one.
+  for (const [i, point] of points.entries()) {
+    const x = markerX(point);
+    const isSelected = i === selected;
+    fb.invertColumn(x, top, bottom - top + 1, 2);
+    if (isSelected) fb.invertColumn(x + 1, top, bottom - top + 1, 2);
+    const text = String(i + 1);
+    const room = i + 1 < points.length ? markerX(points[i + 1]!) - x : Number.POSITIVE_INFINITY;
+    if (isSelected || room >= (text.length + 1) * CELL_W) {
+      fb.text(Math.min(COLS - text.length - 1, Math.floor(x / CELL_W)), SLICE_ROW_NUMBERS, text, isSelected ? PAPER : INK, isSelected ? INK : undefined);
+    }
+  }
+  if (points.length === 0) {
+    const hint = " NO SLICES: CLICK THE WAVE, PRESS ENTER, OR USE GRID / TRAN ";
+    fb.text(Math.floor((COLS - hint.length) / 2), 10, hint, INK, PAPER);
+  }
+  fb.text(1, 19, params.slice ? "SLICER ON: C4 PLAYS SLICE 1, C#4 SLICE 2..." : "SLICER OFF: NOTES PLAY THE WHOLE SAMPLE", SHADOW);
+}
+
+/** The line under the SL tab: the selected slice, where it begins and the note that plays it. */
+function drawSliceReadout(fb: Framebuffer, view: EditorView): void {
+  const { params, sample, sliceSel } = view;
+  const count = params.slices.length;
+  if (count === 0) {
+    fb.text(1, 21, "SLICES: NONE", INK);
+  } else {
+    const index = Math.min(sliceSel, count - 1);
+    const at = params.slices[index]!;
+    const seconds = sample ? `${(at * sample.seconds).toFixed(3)}S` : "--";
+    fb.text(1, 21, `SLICES:${count}  SEL:${index + 1}  AT ${at.toFixed(4)} = ${seconds}  NOTE ${noteName(SLICE_FIRST_NOTE + index)}`, INK);
+  }
+  const hint = view.sliceButtonFocus >= 0 ? "N/B:NEXT ENTER:PRESS" : "N/B:NEXT UP/DN:MOVE ENTER:ADD";
+  fb.text(COLS - hint.length - 1, 21, hint, INK);
+}
+
 /** The six LFO values in a row, the one UP/DN moves inverted. */
 function drawLfoReadout(fb: Framebuffer, view: EditorView): void {
   let col = 1;
@@ -429,6 +498,7 @@ function readout(view: EditorView): string {
     case "envelope":
     case "filter":
     case "lfo":
+    case "slice":
       return ""; // drawn field by field: see drawEnvelopeReadout, drawFilterReadout and drawLfoReadout
   }
 }
@@ -472,6 +542,8 @@ export function drawSampleEditor(fb: Framebuffer, view: EditorView): void {
     drawFilterPlot(fb, view);
   } else if (PARAM_TABS[view.tab]!.kind === "lfo") {
     drawLfoPanel(fb, view);
+  } else if (PARAM_TABS[view.tab]!.kind === "slice") {
+    drawSlicePanel(fb, view);
   } else if (PARAM_TABS[view.tab]!.kind === "envelope") {
     drawAdsrEditor(fb, view);
   } else {
@@ -502,16 +574,21 @@ export function drawSampleEditor(fb: Framebuffer, view: EditorView): void {
   if (kind === "envelope") (view.envTarget === 1 ? drawFilterEnvelopeReadout : drawEnvelopeReadout)(fb, view);
   else if (kind === "filter") drawFilterReadout(fb, view);
   else if (kind === "lfo") drawLfoReadout(fb, view);
+  else if (kind === "slice") drawSliceReadout(fb, view);
   else fb.text(1, 21, readout(view), INK);
   // The filter's row is full: its hint is in the help (N picks a value, UP/DN moves it).
   const hint = kind === "envelope" ? "N:VALUE UP/DN:ADJ" : "SPC:PLAY O:OPEN <>:SEL UP/DN:ADJ";
-  if (kind !== "filter" && kind !== "lfo") fb.text(COLS - hint.length - 1, 21, hint, INK);
+  if (kind !== "filter" && kind !== "lfo" && kind !== "slice") fb.text(COLS - hint.length - 1, 21, hint, INK);
 
   // Rows 22-28: whole-sample overview
   const { y: ovY, h: ovH } = OVERVIEW;
   if (sample) {
     drawWave(fb, sample, ovY, ovH, SHADOW); // dimmer than the main one, so the envelope stands out over it
     drawMarkers(fb, view, ovY + 1, ovH - 2, false);
+    // The slice points over the overview, while the slicer is on or being edited.
+    if (params.slice || PARAM_TABS[view.tab]!.kind === "slice") {
+      for (const point of params.slices) fb.dottedV(markerX(point), ovY + 1, ovH - 2, INK);
+    }
     drawPlayheads(fb, playheads, ovY + 1, ovH - 2);
     // On the FLT tab the filter's curve is the solid one and the volume envelope the dotted; on the others, the other way round.
     if (PARAM_TABS[view.tab]!.kind === "filter") {

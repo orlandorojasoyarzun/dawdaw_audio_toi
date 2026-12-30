@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { createInterface } from "node:readline";
 
-import { MAX_CLIPS, PATTERN_STEPS, TRACK_COUNT, type Channel, type Clip, type LoadedSample, type Pattern, type SamplerParams, type Transport } from "../shared/sample";
+import { MAX_CLIPS, MAX_SLICES, PATTERN_STEPS, TRACK_COUNT, type Channel, type Clip, type LoadedSample, type Pattern, type SamplerParams, type Transport } from "../shared/sample";
 import { DEFAULT_PARAMS, emptyPattern, type Project } from "./project";
 
 // The values of a "params" line from the engine, in the order it sends them after the track number.
@@ -19,7 +19,7 @@ const PARAMS_LINE = [
 // "tempo" takes 20 to 300 with at most one decimal; the engine clamps it anyway.
 // Everything about one track starts with "track <0-7>"; a bare "noteOff" releases every track.
 const ALLOWED_COMMAND =
-  /^(track [0-7] (noteOn \d{1,3}( \d{1,3})?|noteOff( \d{1,3})?|set (start|end|loopStart|loopEnd|tune|gain|beats|attack|decay|sustain|release|resonance|filterAmount|filterAttack|filterDecay|filterSustain|filterRelease|lfoAmount|lfoRate|lfoPhase) -?\d{1,3}(\.\d{1,4})?|set cutoff \d{2,5}(\.\d)?|set filter [0-3]|set lfoDest [0-3]|set lfoShape [0-5]|set lfoSync [01]|set lfoDivision [0-7]|set loop [01]|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?( tie)?)|clear|length ([1-9]|1[0-6])|clip (\d|[12]\d|3[01]) (new \d{1,2} \d{1,2}|move \d{1,2}|size \d{1,2}|duplicate|delete|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?( tie)?)|clear|length ([1-9]|1[0-6])|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|volume -?\d{1,2}(\.\d)?|mute (on|off)|solo (on|off)|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|noteOff|buffer \d{2,4}|tempo \d{2,3}(\.\d)?|transport (play|stop)|metronome (on|off)|record (on|off|follow [0-7])|master volume -?\d{1,2}(\.\d)?)$/;
+  /^(track [0-7] (noteOn \d{1,3}( \d{1,3})?|noteOff( \d{1,3})?|set (start|end|loopStart|loopEnd|tune|gain|beats|attack|decay|sustain|release|resonance|filterAmount|filterAttack|filterDecay|filterSustain|filterRelease|lfoAmount|lfoRate|lfoPhase) -?\d{1,3}(\.\d{1,4})?|set cutoff \d{2,5}(\.\d)?|set filter [0-3]|set lfoDest [0-3]|set lfoShape [0-5]|set lfoSync [01]|set lfoDivision [0-7]|set loop [01]|set slice [01]|slices (add \d(\.\d{1,4})?|move (\d|[12]\d|3[01]) \d(\.\d{1,4})?|delete (\d|[12]\d|3[01])|clear|grid (4|8|16)|detect (0|1|0\.\d{1,2}))|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?( tie)?)|clear|length ([1-9]|1[0-6])|clip (\d|[12]\d|3[01]) (new \d{1,2} \d{1,2}|move \d{1,2}|size \d{1,2}|duplicate|delete|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?( tie)?)|clear|length ([1-9]|1[0-6])|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|volume -?\d{1,2}(\.\d)?|mute (on|off)|solo (on|off)|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|noteOff|buffer \d{2,4}|tempo \d{2,3}(\.\d)?|transport (play|stop)|metronome (on|off)|record (on|off|follow [0-7])|master volume -?\d{1,2}(\.\d)?)$/;
 
 /** What the engine reports on its own, without being asked. */
 export interface EngineHandlers {
@@ -186,6 +186,9 @@ export class EngineProcess {
       this.write(`${prefix} set lfoRate ${p.lfoRate.toFixed(2)}`);
       this.write(`${prefix} set lfoDivision ${p.lfoDivision}`);
       this.write(`${prefix} set lfoPhase ${p.lfoPhase.toFixed(3)}`);
+      // The points belong to the file, which was loaded above and cleared them: they come back now, then the switch.
+      this.write(`${prefix} slices set ${p.slices.map((point) => point.toFixed(4)).join(" ")}`.trimEnd());
+      this.write(`${prefix} set slice ${p.slice ? 1 : 0}`);
 
       this.write(`${prefix} volume ${track.volumeDb}`);
       this.write(`${prefix} mute ${track.muted ? "on" : "off"}`);
@@ -335,9 +338,25 @@ export class EngineProcess {
           lfoRate: v("lfoRate"),
           lfoDivision: v("lfoDivision"),
           lfoPhase: v("lfoPhase"),
+          // The slicer has a line of its own ("slices"): a "params" line leaves it as it was.
+          slice: this.paramsOf[track]!.slice,
+          slices: this.paramsOf[track]!.slices,
         };
         this.paramsOf[track] = params;
         this.handlers.onParams(track, params);
+      }
+      return true;
+    }
+
+    if (line.startsWith("slices ")) {
+      // "slices <track> <on 0|1> <count> <the point where each slice begins, in order>"
+      const parts = line.split(" ").slice(1).map(Number);
+      const [track, on, count] = parts;
+      const points = parts.slice(3);
+      if (isTrack(track!) && (on === 0 || on === 1) && Number.isInteger(count) && count === points.length && count! <= MAX_SLICES && points.every((p) => Number.isFinite(p) && p >= 0 && p <= 1)) {
+        const params: SamplerParams = { ...this.paramsOf[track!]!, slice: on === 1, slices: points };
+        this.paramsOf[track!] = params;
+        this.handlers.onParams(track!, params);
       }
       return true;
     }
