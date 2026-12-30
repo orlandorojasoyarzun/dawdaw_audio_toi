@@ -8,6 +8,7 @@ import { DEFAULT_PARAMS, ENVELOPE_FIELDS, ENVELOPE_TAB, ENV_FILTER_FIELDS, FILTE
 import { Framebuffer } from "./screen/gfx.ts";
 import { LFO_PLOT, markerX, xToFraction, type SliceButtonId, adsrFromPointer, adsrShape, filterFromCircle, filterFromPointer, filterShape, lfoAmountAtY, lfoCyclesShown, lfoRateAtX, lfoRing } from "./screen/layout.ts";
 import { VISIBLE_BARS, barAtX, clipHitAt, drawArrangement, stepAt, timelineAt } from "./screen/arrangement.ts";
+import { applyExportAction, drawExport, EXPORT_ROWS, exportHitAt, exportOptions, initialExport, MAX_EXPORT_BARS, ROW_LEVEL, ROW_NORMALIZE } from "./screen/exportDialog.ts";
 import { drawHelp } from "./screen/help.ts";
 import { drawPiano, MIDDLE_C, PIANO_HIGHEST_BASE, PIANO_LOWEST_BASE, pianoButtonAt, pianoKeyAt } from "./screen/piano.ts";
 import { MASTER, STRIPS, dbAtY, drawMixer, mixerHit } from "./screen/mixer.ts";
@@ -70,6 +71,13 @@ export function App() {
     let strip = 0;
     let helpOpen = false;
     let helpPage = 0;
+    // The export dialog: whether it covers the screen, what it edits, whether the engine can write mp3, how far a running export is
+    // (null when none runs) and the last thing that went wrong.
+    let exportOpen = false;
+    const exportState = initialExport();
+    let exportMp3 = false;
+    let exportProgress: number | null = null;
+    let exportMessage: string | null = null;
     // The piano box: whether it covers the screen, the note of its lowest C, how many sources hold each note now (the computer
     // keyboard and the mouse can play the same one), and the note the mouse holds with the track it was sent to.
     let pianoOpen = false;
@@ -178,6 +186,7 @@ export function App() {
           });
         }
         if (pianoOpen) drawPiano(fb, { track, sample: samples[track]?.name ?? null, base: pianoBase, held: new Set(heldNotes.keys()), recording, advance, playing: transport.playing, bar: transport.bar, beat: transport.beat });
+        if (exportOpen) drawExport(fb, { state: exportState, mp3: exportMp3, bpm: transport.bpm, progress: exportProgress, message: exportMessage });
         if (helpOpen) drawHelp(fb, window.dawdaw.platform === "darwin" ? "CMD" : "CTRL", helpPage);
         fb.toRgba(image.data);
         ctx.putImageData(image, 0, 0);
@@ -197,6 +206,27 @@ export function App() {
       redraw();
     });
     const stopNotice = engine.onNotice(notify);
+    const stopExport = engine.onExport((event) => {
+      if (event.state === "progress") exportProgress = event.value;
+      else if (event.state === "done") {
+        exportProgress = null;
+        exportOpen = false;
+        notify(`EXPORTED ${event.path.split(/[\\/]/).pop() ?? ""}`.toUpperCase());
+      } else {
+        exportProgress = null;
+        exportMessage = event.state === "cancelled" ? "CANCELLED" : event.message.toUpperCase().slice(0, 41);
+      }
+      redraw();
+    });
+    const startExport = async () => {
+      if (exportProgress !== null) return;
+      exportMessage = null;
+      exportProgress = 0; // set before the save dialog opens: a quick export may end before the answer comes back
+      redraw();
+      const started = await engine.runExport(exportOptions(exportState));
+      if (!started && exportProgress === 0) exportProgress = null; // the dialog was cancelled, or the engine would not
+      redraw();
+    };
     const stopParams = engine.onParams((index, latest) => {
       paramsOf[index] = latest;
       redraw();
@@ -659,6 +689,36 @@ export function App() {
       toggleMetronome,
       toggleMute,
       toggleSolo,
+      toggleExport() {
+        if (pianoOpen || helpOpen || exportProgress !== null) return;
+        exportOpen = !exportOpen;
+        if (exportOpen) {
+          // The range starts as the whole song, or four bars when there are no clips yet.
+          exportState.first = 1;
+          exportState.last = Math.min(MAX_EXPORT_BARS, songBars() > 0 ? songBars() : 4);
+          exportMessage = null;
+          void engine.exportFormats().then((formats) => {
+            exportMp3 = formats.includes("mp3");
+            redraw();
+          });
+        }
+        redraw();
+      },
+      exportOpen: () => exportOpen,
+      exportKey(key, big) {
+        if (key === "escape") {
+          if (exportProgress !== null) engine.cancelExport();
+          else exportOpen = false;
+        } else if (exportProgress === null) {
+          if (key === "enter") void startExport();
+          else if (key === "up" || key === "down") {
+            let row = Math.min(EXPORT_ROWS - 1, Math.max(0, exportState.row + (key === "down" ? 1 : -1)));
+            if (row === ROW_LEVEL && !exportState.normalize) row = ROW_NORMALIZE; // the level is out of reach while it does nothing
+            exportState.row = row;
+          } else applyExportAction(exportState, { kind: "step", row: exportState.row, dir: key === "right" ? 1 : -1, big }, exportMp3);
+        }
+        redraw();
+      },
       toggleHelp() {
         helpOpen = !helpOpen;
         helpPage = 0;
@@ -699,8 +759,15 @@ export function App() {
     const stopMouse = installMouse(canvas, {
       enabled: () => view === "sample",
       blocked: () => helpOpen,
-      modal: () => pianoOpen,
+      modal: () => pianoOpen || exportOpen,
       pressModal(x, y) {
+        if (exportOpen) {
+          const hit = exportProgress === null ? exportHitAt(exportState, exportMp3, x, y) : null;
+          if (hit?.kind === "export") void startExport();
+          else if (hit) applyExportAction(exportState, hit.action, exportMp3);
+          redraw();
+          return false;
+        }
         const button = pianoButtonAt(x, y);
         if (button === "rec") {
           recording = !recording;
@@ -735,7 +802,7 @@ export function App() {
         noteHeld(mouseNote.note, false);
         mouseNote = null;
       },
-      cursorModal: (x, y) => (pianoKeyAt(x, y, pianoBase) === null && pianoButtonAt(x, y) === null ? "default" : "pointer"),
+      cursorModal: (x, y) => (exportOpen ? (exportProgress === null && exportHitAt(exportState, exportMp3, x, y) ? "pointer" : "default") : pianoKeyAt(x, y, pianoBase) === null && pianoButtonAt(x, y) === null ? "default" : "pointer"),
       pressOther(x, y) {
         if (view === "mixer") {
           const hit = mixerHit(x, y);
@@ -933,6 +1000,7 @@ export function App() {
       stopSample();
       stopUnloaded();
       stopNotice();
+      stopExport();
       clearTimeout(noticeTimer);
       stopParams();
       stopPlayhead();

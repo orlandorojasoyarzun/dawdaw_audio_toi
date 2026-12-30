@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 
-import type { Channel, Clip, LoadedSample, Pattern, SamplerParams, Transport } from "../shared/sample";
+import type { Channel, Clip, ExportEvent, ExportOptions, LoadedSample, Pattern, SamplerParams, Transport } from "../shared/sample";
 
 // Only what the renderer needs, nothing more.
 contextBridge.exposeInMainWorld("dawdaw", {
@@ -14,6 +14,14 @@ contextBridge.exposeInMainWorld("dawdaw", {
     send: (command: string): void => ipcRenderer.send("engine:send", command),
     openSample: (track: number): Promise<void> => ipcRenderer.invoke("engine:open-sample", track),
     runProject: (action: "save" | "saveAs" | "open" | "new"): Promise<void> => ipcRenderer.invoke("project:run", action),
+    exportFormats: (): Promise<string[]> => ipcRenderer.invoke("export:formats"),
+    runExport: (options: ExportOptions): Promise<boolean> => ipcRenderer.invoke("export:run", options),
+    cancelExport: (): void => ipcRenderer.send("export:cancel"),
+    onExport: (callback: (event: ExportEvent) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, event: ExportEvent) => callback(event);
+      ipcRenderer.on("engine:export", listener);
+      return () => ipcRenderer.removeListener("engine:export", listener);
+    },
     onClip: (callback: (track: number, slot: number, clip: Clip | null) => void): (() => void) => {
       const listener = (_event: IpcRendererEvent, track: number, slot: number, clip: Clip | null) => callback(track, slot, clip);
       ipcRenderer.on("engine:clip", listener);

@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { createInterface } from "node:readline";
 
-import { MAX_CLIPS, MAX_SLICES, PATTERN_STEPS, TRACK_COUNT, type Channel, type Clip, type LoadedSample, type Pattern, type SamplerParams, type Transport } from "../shared/sample";
+import { MAX_CLIPS, MAX_SLICES, PATTERN_STEPS, TRACK_COUNT, type Channel, type Clip, type ExportEvent, type ExportOptions, type LoadedSample, type Pattern, type SamplerParams, type Transport } from "../shared/sample";
 import { DEFAULT_PARAMS, emptyPattern, type Project } from "./project";
 
 // The values of a "params" line from the engine, in the order it sends them after the track number.
@@ -43,6 +43,8 @@ export interface EngineHandlers {
   onLevels(levels: number[]): void;
   /** The master fader in dB, after every change to it. */
   onMaster(volumeDb: number): void;
+  /** An export that runs: its progress, and how it ended. */
+  onExport(event: ExportEvent): void;
 }
 
 /** Runs the C++ audio engine as a child process and talks to it in text lines over stdio. */
@@ -64,6 +66,9 @@ export class EngineProcess {
   private readonly clipsOf: (Clip | null)[][] = Array.from({ length: TRACK_COUNT }, () => Array.from({ length: MAX_CLIPS }, () => null));
   private readonly channelOf: Channel[] = Array.from({ length: TRACK_COUNT }, () => ({ volumeDb: 0, muted: false, solo: false }));
   private masterDb = 0;
+  private exportFormats: string[] = ["wav", "flac"];
+  private exporting = false;
+  private exportStarting = false; // the "export" command is written but "ok export" has not come back
   private tempo = 120;
   private metronome = false;
 
@@ -78,7 +83,7 @@ export class EngineProcess {
 
     createInterface({ input: child.stdout }).on("line", (line) => {
       // Playhead lines arrive about 50 times a second and transport lines at every beat; keep them out of the log.
-      if (!line.startsWith("playhead ") && !line.startsWith("livecutoff ") && !line.startsWith("transport ") && !line.startsWith("levels ")) {
+      if (!line.startsWith("playhead ") && !line.startsWith("livecutoff ") && !line.startsWith("transport ") && !line.startsWith("levels ") && !line.startsWith("export progress ")) {
         console.log(`[engine] ${line.length > 120 ? `${line.slice(0, 120)}…` : line}`);
       }
       if (this.handleEvent(line)) return;
@@ -87,6 +92,7 @@ export class EngineProcess {
       this.ready = true;
       // The engine stays quiet about playheads until a UI asks for them.
       this.write("playhead on");
+      this.write("export formats");
       // Development knob for latency tests: DAWDAW_BUFFER=128 pnpm dev
       const buffer = process.env["DAWDAW_BUFFER"];
       if (buffer) this.send(`buffer ${buffer}`);
@@ -102,6 +108,11 @@ export class EngineProcess {
     child.on("exit", (code, signal) => {
       this.ready = false;
       this.child = null;
+      if (this.exporting) {
+        this.exporting = false;
+        this.exportStarting = false;
+        this.handlers.onExport({ state: "error", message: "the engine stopped" });
+      }
       console.log(`[engine] exited (${code ?? signal})`);
     });
   }
@@ -118,6 +129,30 @@ export class EngineProcess {
     if (/[\r\n]/.test(path)) return; // a newline would smuggle in a second command
     this.requestedPaths[track] = path; // becomes the track's sample once the engine confirms the load
     this.write(`track ${track} load ${path}`);
+  }
+
+  /** The formats the engine can write: "mp3" is missing when it was built without LAME. */
+  formats(): string[] {
+    return this.exportFormats;
+  }
+
+  /** True from the moment an export starts until the engine says how it ended. */
+  isExporting(): boolean {
+    return this.exporting;
+  }
+
+  /** Asks the engine to write the song to `path`. Only call this with a path the user picked, and options that `validExport` accepted. */
+  exportTo(options: ExportOptions, path: string): boolean {
+    if (!this.ready || !this.child || this.exporting || /[\r\n]/.test(path) || !validExport(options, this.exportFormats)) return false;
+    const normalize = options.normalizeDb === null ? "off" : options.normalizeDb.toFixed(1);
+    this.exporting = true;
+    this.exportStarting = true;
+    this.write(`export ${options.format} ${options.quality} ${options.sampleRate} ${options.firstBar} ${options.lastBar} ${options.tailSeconds.toFixed(1)} ${normalize} ${path}`);
+    return true;
+  }
+
+  cancelExport(): void {
+    if (this.exporting) this.write("export cancel");
   }
 
   /** Everything a project file keeps, as the engine last reported it. */
@@ -230,6 +265,36 @@ export class EngineProcess {
 
   /** Handles the event lines the engine prints on its own. Returns true if the line was one. */
   private handleEvent(line: string): boolean {
+    if (this.exportStarting && (line === "ok export" || line.startsWith("error "))) {
+      // The answer to the command that began the export: "ok export", or why the engine would not.
+      this.exportStarting = false;
+      if (line !== "ok export") {
+        this.exporting = false;
+        this.handlers.onExport({ state: "error", message: line.slice("error ".length) });
+      }
+      return true;
+    }
+
+    if (line.startsWith("export ")) {
+      // "export formats wav flac [mp3]", "export progress <0..1>", "export done <path>", "export error <reason>", "export cancelled"
+      const rest = line.slice("export ".length);
+      if (rest.startsWith("formats ")) this.exportFormats = rest.slice("formats ".length).split(" ");
+      else if (rest.startsWith("progress ")) {
+        const value = Number(rest.slice("progress ".length));
+        if (Number.isFinite(value)) this.handlers.onExport({ state: "progress", value });
+      } else if (rest.startsWith("done ")) {
+        this.exporting = false;
+        this.handlers.onExport({ state: "done", path: rest.slice("done ".length) });
+      } else if (rest.startsWith("error ")) {
+        this.exporting = false;
+        this.handlers.onExport({ state: "error", message: rest.slice("error ".length) });
+      } else if (rest === "cancelled") {
+        this.exporting = false;
+        this.handlers.onExport({ state: "cancelled" });
+      }
+      return true;
+    }
+
     if (line.startsWith("livecutoff ")) {
       // "livecutoff <track> <count> <Hz>..." -- like the playheads, the count is redundant.
       const [, track, , ...cutoffs] = line.split(" ").map(Number);
@@ -433,6 +498,21 @@ export class EngineProcess {
     if (!this.ready || !this.child) return;
     this.child.stdin.write(`${line}\n`);
   }
+}
+
+/** Whether the options are all within what the engine takes: the renderer is not trusted to have checked. */
+export function validExport(o: ExportOptions, formats: string[]): boolean {
+  const qualities: Record<string, number[]> = { wav: [16, 24, 32], flac: [16, 24], mp3: [128, 192, 256, 320] };
+  return (
+    typeof o === "object" && o !== null &&
+    formats.includes(o.format) &&
+    (qualities[o.format] ?? []).includes(o.quality) &&
+    [44100, 48000, 96000].includes(o.sampleRate) &&
+    !(o.format === "mp3" && o.sampleRate > 48000) &&
+    Number.isInteger(o.firstBar) && Number.isInteger(o.lastBar) && o.firstBar >= 1 && o.lastBar <= 64 && o.firstBar <= o.lastBar &&
+    Number.isFinite(o.tailSeconds) && o.tailSeconds >= 0 && o.tailSeconds <= 30 &&
+    (o.normalizeDb === null || (Number.isFinite(o.normalizeDb) && o.normalizeDb >= -12 && o.normalizeDb <= 0))
+  );
 }
 
 /** The steps of a "pattern" or "clip" line: each "-" (off) or "<note>/<velocity>", with "/t" after it for a tied step. */

@@ -111,3 +111,23 @@ export interface Clip {
   bars: number;
   pattern: Pattern;
 }
+
+/** What the export dialog asks for. `quality` is the bit depth of a wav or flac, or the kbps of an mp3; the file name comes from a save dialog in the main process. */
+export interface ExportOptions {
+  format: "wav" | "flac" | "mp3";
+  quality: number;
+  sampleRate: number;
+  /** Counting from 1, both included. */
+  firstBar: number;
+  lastBar: number;
+  tailSeconds: number;
+  /** The dB the highest peak of the file is brought to, or null to leave the level alone. */
+  normalizeDb: number | null;
+}
+
+/** What the engine says about an export that runs. */
+export type ExportEvent =
+  | { state: "progress"; value: number }
+  | { state: "done"; path: string }
+  | { state: "error"; message: string }
+  | { state: "cancelled" };

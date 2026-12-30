@@ -1,4 +1,4 @@
-import type { Channel, Clip, LoadedSample, Pattern, SamplerParams, Transport } from "../shared/sample";
+import type { Channel, Clip, ExportEvent, ExportOptions, LoadedSample, Pattern, SamplerParams, Transport } from "../shared/sample";
 
 export interface DawdawApi {
   platform: NodeJS.Platform;
@@ -10,6 +10,14 @@ export interface DawdawApi {
     openSample(track: number): Promise<void>;
     /** Saves the project ("save" asks for a name only the first time), saves it under a new name, opens one, or starts an empty one (after asking). The dialogs open in the main process. */
     runProject(action: "save" | "saveAs" | "open" | "new"): Promise<void>;
+    /** The formats the engine can write: "wav", "flac" and, when it has an encoder, "mp3". */
+    exportFormats(): Promise<string[]>;
+    /** Opens a save dialog (in the main process) and, if a file is picked, starts the export. Resolves to false when it was cancelled or refused. */
+    runExport(options: ExportOptions): Promise<boolean>;
+    /** Stops the export that runs; "cancelled" arrives through onExport. */
+    cancelExport(): void;
+    /** Called with the progress of an export, and then with how it ended. */
+    onExport(callback: (event: ExportEvent) => void): () => void;
     /** Called when a clip is made or changed, with the clip, or deleted, with null. */
     onClip(callback: (track: number, slot: number, clip: Clip | null) => void): () => void;
     /** Called with a track's volume and mute switch after every change to them. */

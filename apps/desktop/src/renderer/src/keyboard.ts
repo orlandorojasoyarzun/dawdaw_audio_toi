@@ -61,6 +61,12 @@ export interface EditorControls {
   shiftOctave(direction: 1 | -1): void;
   /** A note started (true) or stopped (false) from the computer keyboard, so the drawn piano can show it. */
   noteHeld(note: number, on: boolean): void;
+  /** Cmd/Ctrl+E: shows or hides the export dialog. */
+  toggleExport(): void;
+  /** True while the export dialog covers the screen: then only its own keys work. */
+  exportOpen(): boolean;
+  /** A key of the export dialog: rows with up/down, values with left/right (`big` is Shift), Enter exports, Esc closes it (or cancels the export that runs). */
+  exportKey(key: "up" | "down" | "left" | "right" | "enter" | "escape", big: boolean): void;
   /** Cmd/Ctrl+S, +Shift+S and +O. */
   project(action: "save" | "saveAs" | "open" | "new"): void;
 }
@@ -83,6 +89,13 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
     if (event.metaKey || event.ctrlKey) {
       // Cmd on a Mac, Ctrl elsewhere: the project commands. Anything else is left to the system.
       if (event.altKey || event.repeat || editor.helpOpen()) return;
+      if (event.code === "KeyE") {
+        event.preventDefault();
+        releaseAll();
+        editor.toggleExport();
+        return;
+      }
+      if (editor.exportOpen()) return; // the dialog is open: the project commands wait
       if (event.code === "KeyD") {
         event.preventDefault();
         editor.duplicateClip();
@@ -107,6 +120,16 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
         if (!event.repeat) editor.turnHelpPage();
       }
       return; // the list covers the screen: nothing else may change what is behind it
+    }
+    if (editor.exportOpen()) {
+      // The export dialog covers the screen: it takes the arrows, Enter and Esc, and nothing else.
+      const keys: Record<string, "up" | "down" | "left" | "right" | "enter" | "escape"> = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "enter", Escape: "escape" };
+      const key = keys[event.code];
+      if (key) {
+        event.preventDefault();
+        if (!event.repeat || key === "left" || key === "right") editor.exportKey(key, event.shiftKey);
+      }
+      return;
     }
     if (event.code === "KeyP" && !event.altKey) {
       event.preventDefault();

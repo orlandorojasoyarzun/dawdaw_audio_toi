@@ -2,7 +2,8 @@ import { app, BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from "ele
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 
-import { EngineProcess } from "./engine";
+import type { ExportOptions } from "../shared/sample";
+import { EngineProcess, validExport } from "./engine";
 import { PROJECT_EXTENSION, emptyProject, parse, serialize } from "./project";
 
 // In development the engine is the binary built under engine/build. Override with DAWDAW_ENGINE.
@@ -57,6 +58,7 @@ void app.whenReady().then(() => {
     onChannel: (track, channel) => toWindows("engine:channel", track, channel),
     onLevels: (levels) => toWindows("engine:levels", levels),
     onMaster: (volumeDb) => toWindows("engine:master", volumeDb),
+    onExport: (event) => toWindows("engine:export", event),
   });
   engine.start();
   app.on("before-quit", () => engine.stop());
@@ -151,6 +153,29 @@ void app.whenReady().then(() => {
     if (action === "save" || action === "saveAs") await saveProject(parent, action === "saveAs");
     else if (action === "open") await openProject(parent);
     else if (action === "new") await newProject(parent);
+  });
+
+  // Export. The save dialog opens here, so the path the engine writes to is always one the user picked.
+  let exportDir = app.getPath("music");
+  ipcMain.handle("export:formats", () => engine.formats());
+  ipcMain.on("export:cancel", () => engine.cancelExport());
+  ipcMain.handle("export:run", async (event, options: unknown) => {
+    if (engine.isExporting() || !validExport(options as ExportOptions, engine.formats())) return false;
+    const chosen = options as ExportOptions;
+    const parent = BrowserWindow.fromWebContents(event.sender);
+    const name = projectFile ? basename(projectFile, `.${PROJECT_EXTENSION}`) : "untitled";
+    const dialogOptions = {
+      title: "Export",
+      defaultPath: join(projectFile ? dirname(projectFile) : exportDir, `${name}.${chosen.format}`),
+      filters: [{ name: chosen.format.toUpperCase(), extensions: [chosen.format] }],
+    };
+    // Development knob for tests that cannot click a native dialog: DAWDAW_EXPORT_TO=/path/to/file pnpm dev
+    const forced = process.env["DAWDAW_EXPORT_TO"];
+    const result = forced ? { canceled: false, filePath: forced } : parent ? await dialog.showSaveDialog(parent, dialogOptions) : await dialog.showSaveDialog(dialogOptions);
+    if (result.canceled || !result.filePath) return false;
+    const path = extname(result.filePath).toLowerCase() === `.${chosen.format}` ? result.filePath : `${result.filePath}.${chosen.format}`;
+    exportDir = dirname(path);
+    return engine.exportTo(chosen, path);
   });
 
   createWindow();
