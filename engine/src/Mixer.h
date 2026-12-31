@@ -193,6 +193,10 @@ public:
 
     float masterVolume() const { return masterDb.load(); }
 
+    /** The step each track is playing now, for the screen: nothing (0), or 1 + (clip slot + 1) * 256 + the step, the slot being -1 for
+        the track's own looping pattern. It follows the play order, so a backward or shuffled track shows where it really is. */
+    int playingStep (int track) const { return shownStep[static_cast<size_t> (track)].load(); }
+
     TransportState transportState() const
     {
         TransportState state;
@@ -308,6 +312,7 @@ public:
         nextStep = 0;
         beatsPlayed.store (0.0);
         playingFlag.store (false);
+        clearShownSteps();
         return completed;
     }
 
@@ -337,6 +342,7 @@ public:
             playingFlag.store (false);
             held.fill (-1);
             heldTie.fill (false);
+            clearShownSteps();
         }
 
         // A play request starts at sample 0 of this block: every track gets its first note at the same offset.
@@ -513,6 +519,7 @@ private:
                 const Pattern* playing = &tracks[i]->pattern();
                 long long position = nextStep;
                 std::uint64_t salt = PlayOrder::saltOf (t, 0, 0);
+                int clipSlot = -1;
                 if (tracks[i]->hasClips() && songSteps > 0)
                 {
                     const long long songStep = nextStep % songSteps;
@@ -522,11 +529,13 @@ private:
                     {
                         position = songStep - static_cast<long long> (clip->startBar.load()) * Pattern::numSteps;
                         salt = PlayOrder::saltOf (t, nextStep / songSteps, clip->startBar.load());
+                        clipSlot = tracks[i]->slotOf (clip);
                     }
                 }
 
                 const int index = playing != nullptr ? PlayOrder::indexAt (tracks[i]->playOrder.load(), position, playing->length(), salt) : 0;
                 const auto step = playing != nullptr ? playing->step (index) : PatternStep {};
+                shownStep[i].store (playing != nullptr ? 1 + (clipSlot + 1) * 256 + index : 0, std::memory_order_relaxed);
 
                 // Never leave a note hanging into the next step, except a tied one: it plays on through
                 // empty steps and is cut only when a later step starts a note of its own.
@@ -617,6 +626,13 @@ private:
     std::atomic<int> followTrack { -1 };        // the track whose song grows while recording, or -1
     std::atomic<std::uint32_t> createdByTake { 0 }; // the clip slots of that track made during this take
     std::atomic<bool> playingFlag { false };
+    std::array<std::atomic<int>, numTracks> shownStep {}; // 0 = none, see playingStep
+
+    void clearShownSteps()
+    {
+        for (auto& s : shownStep)
+            s.store (0, std::memory_order_relaxed);
+    }
     std::atomic<double> beatsPlayed { 0.0 };
     std::array<std::atomic<float>, numTracks> volumeDb {}; // 0 dB
     std::array<std::atomic<bool>, numTracks> muted {};

@@ -229,6 +229,8 @@ public:
         std::array<bool, Mixer::numTracks> wasSounding {};
         std::array<bool, Mixer::numTracks> hadCutoffs {};
         std::string lastTransport;
+        std::array<int, Mixer::numTracks> lastStep {};
+        lastStep.fill (0);
         std::array<float, Mixer::numTracks + 1> levels {};
         levels.fill (minLevelDb);
         std::string lastLevels;
@@ -279,6 +281,21 @@ public:
                     emit (line.str());
                 }
                 had = ! cutoffs.empty();
+            }
+
+            // Which step each track is on, when it changes: the screen's moving bar follows the play order with it.
+            //   stepnow <track> <clip slot, -1 for the track's own pattern> <step 0-15>    or: stepnow <track> off
+            for (int t = 0; t < Mixer::numTracks; ++t)
+            {
+                const int now = mixer.playingStep (t); // 0: nothing, else 1 + (slot + 1) * 256 + step
+                auto& last = lastStep[static_cast<size_t> (t)];
+                if (now == last)
+                    continue;
+                last = now;
+                if (now == 0)
+                    emit ("stepnow " + std::to_string (t) + " off");
+                else
+                    emit ("stepnow " + std::to_string (t) + ' ' + std::to_string ((now - 1) / 256 - 1) + ' ' + std::to_string ((now - 1) % 256));
             }
 
             // The meters: the loudest point of each track since the last look, in dB, falling 1 dB per look
