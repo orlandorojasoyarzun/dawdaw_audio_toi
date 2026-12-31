@@ -32,6 +32,8 @@ export interface EditorControls {
   toggleSolo(): void;
   /** Esc in the Arrangement: from the steps back to the timeline of clips. */
   escape(): void;
+  /** D on the Arrangement screen: the selected track plays its steps forward, backward or at random, in turn. */
+  cycleOrder(): void;
   /** Cmd/Ctrl+D in the Arrangement: copies the clip under the cursor right after itself. */
   duplicateClip(): void;
   /** Switches to the next screen: Sample, Arrangement, Mixer. */
@@ -238,6 +240,11 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
     // The SL tab's own keys (they do nothing on the other screens).
     if (event.code === "KeyS" || event.code === "KeyG" || event.code === "KeyT" || event.code === "KeyI" || event.code === "KeyC") {
       editor.sliceKey(event.code === "KeyS" ? "toggle" : event.code === "KeyG" ? "grid" : event.code === "KeyT" ? "detect" : event.code === "KeyC" ? "clear" : "snap");
+      return;
+    }
+
+    if (event.code === "KeyD") {
+      editor.cycleOrder();
       return;
     }
 

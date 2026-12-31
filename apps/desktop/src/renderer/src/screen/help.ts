@@ -82,7 +82,7 @@ function keyboardColumns(mod: string): readonly (readonly Section[])[] {
           ["ALT+UP/DN", "VELOCITY"],
           ["BACKSPACE", "CLEAR PATTERN"],
           ["N/B , / .", "PICK / CHANGE SETTING"],
-          ["R", "RANDOM NOTES"],
+          ["R / D", "RANDOM NOTES / ORDER"],
         ],
       ],
     ],

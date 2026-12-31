@@ -1,6 +1,6 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
-import { MAX_BARS, MAX_BPM, MAX_CLIPS, MAX_SLICES, MAX_VOLUME_DB, MIN_BPM, MIN_VOLUME_DB, PATTERN_STEPS, TRACK_COUNT, type Clip, type Pattern, type SamplerParams } from "../shared/sample";
+import { MAX_BARS, MAX_BPM, MAX_CLIPS, MAX_SLICES, MAX_VOLUME_DB, MIN_BPM, MIN_VOLUME_DB, PATTERN_STEPS, PLAY_ORDERS, TRACK_COUNT, type Clip, type Pattern, type PlayOrder, type SamplerParams } from "../shared/sample";
 
 /** One track of a project, as it is kept in memory and as it is written to the file. */
 export interface ProjectTrack {
@@ -9,6 +9,8 @@ export interface ProjectTrack {
   params: SamplerParams;
   volumeDb: number;
   muted: boolean;
+  /** The order its steps play in. */
+  order: PlayOrder;
   /** As many steps as the pattern is long. */
   pattern: Pattern;
   /** The clips, by ascending slot; their own `slot` is not saved: they are numbered again when the project opens. */
@@ -24,7 +26,7 @@ export interface Project {
 }
 
 const FORMAT = "dawdaw-project";
-const VERSION = 6; // 6 added the slicer, 5 the LFO, 4 the filter, 3 the envelope, 2 the clips; older files simply lack them
+const VERSION = 7; // 7 added the play order, 6 the slicer, 5 the LFO, 4 the filter, 3 the envelope, 2 the clips; older files simply lack them
 export const PROJECT_EXTENSION = "dawdaw";
 
 export const DEFAULT_PARAMS: SamplerParams = { start: 0, end: 1, loopStart: 0, loopEnd: 1, loop: false, tune: 0, gainDb: 0, beats: 0, attack: 0.002, decay: 0, sustain: 1, release: 0.08, filter: 0, cutoff: 1000, resonance: 0.2, filterAmount: 0, filterAttack: 0.002, filterDecay: 0.25, filterSustain: 0, filterRelease: 0.1, lfoDest: 0, lfoShape: 0, lfoAmount: 0.5, lfoSync: false, lfoRate: 1, lfoDivision: 2, lfoPhase: 0, slice: false, slices: [] };
@@ -35,7 +37,7 @@ export function emptyProject(): Project {
     tempo: 120,
     metronome: false,
     master: 0,
-    tracks: Array.from({ length: TRACK_COUNT }, () => ({ sample: null, params: DEFAULT_PARAMS, volumeDb: 0, muted: false, pattern: emptyPattern(PATTERN_STEPS), clips: [] })),
+    tracks: Array.from({ length: TRACK_COUNT }, () => ({ sample: null, params: DEFAULT_PARAMS, volumeDb: 0, muted: false, order: "forward", pattern: emptyPattern(PATTERN_STEPS), clips: [] })),
   };
 }
 
@@ -80,6 +82,7 @@ export function serialize(project: Project, folder: string): string {
       slices: track.params.slices,
       volume: track.volumeDb,
       muted: track.muted,
+      order: track.order,
       length: track.pattern.length,
       steps: stepsOf(track.pattern),
       clips: track.clips.map((clip) => ({ start: clip.start, bars: clip.bars, length: clip.pattern.length, steps: stepsOf(clip.pattern) })),
@@ -113,7 +116,7 @@ export function parse(text: string, folder: string): Project | string {
   const tracks: ProjectTrack[] = [];
   for (let i = 0; i < TRACK_COUNT; i++) {
     const raw = rawTracks[i];
-    tracks.push(isRecord(raw) ? parseTrack(raw, folder) : { sample: null, params: DEFAULT_PARAMS, volumeDb: 0, muted: false, pattern: emptyPattern(PATTERN_STEPS), clips: [] });
+    tracks.push(isRecord(raw) ? parseTrack(raw, folder) : { sample: null, params: DEFAULT_PARAMS, volumeDb: 0, muted: false, order: "forward", pattern: emptyPattern(PATTERN_STEPS), clips: [] });
   }
 
   return {
@@ -181,6 +184,7 @@ function parseTrack(raw: Record<string, unknown>, folder: string): ProjectTrack 
     },
     volumeDb: number(raw["volume"], MIN_VOLUME_DB, MAX_VOLUME_DB, 0),
     muted: raw["muted"] === true,
+    order: PLAY_ORDERS.find((name) => name === raw["order"]) ?? "forward",
     pattern,
     clips,
   };

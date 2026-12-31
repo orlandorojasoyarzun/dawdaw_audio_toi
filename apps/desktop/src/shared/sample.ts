@@ -70,6 +70,10 @@ export interface Transport {
   step: number;
 }
 
+/** The order a track plays the steps of its patterns in: front to back, back to front, or a shuffle that plays each step once per lap. */
+export type PlayOrder = "forward" | "backward" | "random";
+export const PLAY_ORDERS: readonly PlayOrder[] = ["forward", "backward", "random"];
+
 /** A channel strip: the fader and the mute switch of one track. */
 export interface Channel {
   /** -60 and below is silence, 6 is the most; 0 leaves the track as it is. */

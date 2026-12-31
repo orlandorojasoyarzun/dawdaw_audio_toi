@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-import { MAX_BARS, MAX_BPM, MAX_CLIPS, MAX_VOLUME_DB, MIN_BPM, MIN_VOLUME_DB, PATTERN_STEPS, TRACK_COUNT, type Channel, type Clip, type LoadedSample, type Pattern, type PatternStep, type SamplerParams, type Transport } from "../../shared/sample.ts";
+import { MAX_BARS, MAX_BPM, MAX_CLIPS, MAX_VOLUME_DB, MIN_BPM, MIN_VOLUME_DB, PATTERN_STEPS, TRACK_COUNT, type Channel, type Clip, type LoadedSample, type Pattern, type PatternStep, type PlayOrder, PLAY_ORDERS, type SamplerParams, type Transport } from "../../shared/sample.ts";
 import { DEFAULT_GENERATOR, GENERATOR_FIELDS, nudge, nudgeSteps, randomCommand, type GeneratorSettings } from "./generator.ts";
 import { installKeyboard } from "./keyboard.ts";
 import { installMouse } from "./mouse.ts";
@@ -50,6 +50,8 @@ export function App() {
     let lastVelocity = 100; // and its velocity, the same way
     let generator: GeneratorSettings = DEFAULT_GENERATOR;
     let generatorField = 0; // index into GENERATOR_FIELDS
+    const stepNow: ({ slot: number; step: number } | null)[] = Array.from({ length: TRACK_COUNT }, () => null); // the step each track is playing
+    const orders: PlayOrder[] = Array.from({ length: TRACK_COUNT }, () => "forward"); // the order each track plays its steps in
     let tab = 0;
     let envField = 0; // which envelope value the ENV button moves: index into ENVELOPE_FIELDS
     let envTarget = 0; // what the ENV tab edits: 0 the volume's envelope, 1 the filter's
@@ -181,6 +183,9 @@ export function App() {
             editing: editing(),
             songBars: songBars(),
             cursor,
+            // The bar shows only on the pattern that is playing: the clip under the cursor, or the track's own loop.
+            playingStep: transport.playing && stepNow[track] && stepNow[track]!.slot === (editing()?.slot ?? -1) ? stepNow[track]!.step : -1,
+            order: orders[track]!,
             generator,
             generatorField,
           });
@@ -251,6 +256,14 @@ export function App() {
     const stopClip = engine.onClip((index, slot, clip) => {
       clips[index]![slot] = clip;
       if (index === track) clampCursor();
+      redraw();
+    });
+    const stopStepNow = engine.onStepNow((index, now) => {
+      stepNow[index] = now;
+      if (view === "arrangement" && index === track) redraw();
+    });
+    const stopOrder = engine.onOrder((index, order) => {
+      orders[index] = order;
       redraw();
     });
     const stopChannel = engine.onChannel((index, channel) => {
@@ -574,6 +587,12 @@ export function App() {
         redraw();
       },
       duplicateClip,
+      cycleOrder() {
+        if (view !== "arrangement") return;
+        const next = PLAY_ORDERS[(PLAY_ORDERS.indexOf(orders[track]!) + 1) % PLAY_ORDERS.length]!;
+        engine.send(`track ${track} order ${next}`);
+        notify(`TRACK ${track + 1} PLAYS ${next.toUpperCase()}`);
+      },
       nextGeneratorField(step = 1) {
         // N goes to the next setting and B back to the one before, both wrapping round.
         const move = (field: number, count: number) => (field + step + count) % count;
@@ -620,6 +639,12 @@ export function App() {
         if (field === "steps") {
           // The pattern length is that of the pattern on show: the engine applies it and answers with the pattern.
           engine.send(`${target()} length ${nudgeSteps(shown().length, direction, coarse, PATTERN_STEPS)}`);
+          return;
+        }
+        if (field === "order") {
+          // The order is the track's: the engine applies it and answers with the new one.
+          const at = PLAY_ORDERS.indexOf(orders[track]!);
+          engine.send(`track ${track} order ${PLAY_ORDERS[Math.min(PLAY_ORDERS.length - 1, Math.max(0, at + direction))]!}`);
           return;
         }
         generator = nudge(generator, field, direction, coarse);
@@ -1000,6 +1025,8 @@ export function App() {
       stopSample();
       stopUnloaded();
       stopNotice();
+      stopOrder();
+      stopStepNow();
       stopExport();
       clearTimeout(noticeTimer);
       stopParams();

@@ -1,4 +1,4 @@
-import { MAX_BARS, TRACK_COUNT, type Clip, type Pattern, type Transport } from "../../../shared/sample.ts";
+import { MAX_BARS, TRACK_COUNT, type Clip, type Pattern, type PlayOrder, type Transport } from "../../../shared/sample.ts";
 import { SCALES, type GeneratorSettings } from "../generator.ts";
 import type { Framebuffer } from "./gfx.ts";
 import { drawStatusBar } from "./status.ts";
@@ -29,6 +29,10 @@ export interface ArrangementView {
   songBars: number;
   /** The step the editing keys act on, 0..15. */
   cursor: number;
+  /** The step of `pattern` that is sounding now, or -1: it follows the order the track plays in. */
+  playingStep: number;
+  /** The order the selected track plays its steps in. */
+  order: PlayOrder;
   generator: GeneratorSettings;
   /** Index into GENERATOR_FIELDS: the setting , and . change. */
   generatorField: number;
@@ -101,9 +105,10 @@ export function stepAt(x: number, y: number, length: number, anyRow = false): nu
 function drawGenerator(fb: Framebuffer, view: ArrangementView): void {
   const g = view.generator;
   // Each button has a slot as wide as its longest text, so none moves the ones after it as its value changes.
-  const slots = [10, 11, 13, 9, 10, 11];
+  const slots = [10, 9, 11, 13, 9, 10, 11];
   const labels = [
     `STEPS:${String(view.pattern.length).padStart(2)}`,
+    `ORD:${{ forward: "FWD", backward: "BWD", random: "RND" }[view.order]}`,
     `DENS:${String(g.density).padStart(3)}%`,
     `SCALE:${SCALES[g.scale]!.label}`,
     `ROOT:${NOTE_NAMES[g.root]!}`,
@@ -119,7 +124,6 @@ function drawGenerator(fb: Framebuffer, view: ArrangementView): void {
     fb.text(col, row, text, selected ? PAPER : INK, selected ? INK : undefined);
     col += slots[i]! + 1;
   }
-  fb.text(col, row, "R:GO", INK);
 }
 
 /** The 16 steps of the selected track: a filled box with its note where a step is on, an empty one where it is off. */
@@ -138,7 +142,7 @@ function drawSequencer(fb: Framebuffer, view: ArrangementView): void {
   const info = here ? `STEP ${view.cursor + 1}/${view.pattern.length}  ${noteName(here.note)} (${here.note})  VEL ${here.velocity}${here.tie ? "  TIE" : ""}` : `STEP ${view.cursor + 1}/${view.pattern.length}  OFF`;
   fb.text(COLS - info.length - 1, PANEL_ROW, info, INK);
 
-  const playing = view.transport.playing ? view.transport.step % view.pattern.length : -1;
+  const playing = view.playingStep;
   const length = view.pattern.length;
   for (let i = 0; i < length; i++) {
     const x = stepBoxX(i);
@@ -170,7 +174,7 @@ function drawSequencer(fb: Framebuffer, view: ArrangementView): void {
   drawGenerator(fb, view);
   if (view.focus === "steps") {
     fb.text(1, PANEL_ROW + 8, "L/R:STEP ENTER:ON/OFF L:TIE SHIFT+UP/DN:NOTE ALT+UP/DN:VELOCITY BKSP:CLEAR", SHADOW);
-    fb.text(1, PANEL_ROW + 9, "N:SETTING ,/.:CHANGE (SHIFT = BIG STEP) R:RANDOM ESC:TIMELINE", SHADOW);
+    fb.text(1, PANEL_ROW + 9, "N:SETTING ,/.:CHANGE (SHIFT = BIG STEP) R:RANDOM D:ORDER ESC:TIMELINE", SHADOW);
   } else {
     fb.text(1, PANEL_ROW + 8, "TIMELINE  L/R:BAR UP/DN:TRACK ENTER:NEW CLIP / EDIT STEPS ,/.:SIZE N:SETTINGS", SHADOW);
     fb.text(1, PANEL_ROW + 9, "SHIFT+L/R:MOVE CLIP  CMD+D:DUPLICATE  BKSP:DELETE CLIP", SHADOW);

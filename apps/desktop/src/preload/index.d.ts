@@ -1,4 +1,4 @@
-import type { Channel, Clip, ExportEvent, ExportOptions, LoadedSample, Pattern, SamplerParams, Transport } from "../shared/sample";
+import type { Channel, Clip, ExportEvent, ExportOptions, LoadedSample, Pattern, PlayOrder, SamplerParams, Transport } from "../shared/sample";
 
 export interface DawdawApi {
   platform: NodeJS.Platform;
@@ -20,6 +20,10 @@ export interface DawdawApi {
     onExport(callback: (event: ExportEvent) => void): () => void;
     /** Called when a clip is made or changed, with the clip, or deleted, with null. */
     onClip(callback: (track: number, slot: number, clip: Clip | null) => void): () => void;
+    /** Called when the step a track is playing changes: the clip's slot (-1 for the track's own pattern) and the step, or null when it plays none. */
+    onStepNow(callback: (track: number, now: { slot: number; step: number } | null) => void): () => void;
+    /** Called with the order a track plays its steps in, after every change to it. */
+    onOrder(callback: (track: number, order: PlayOrder) => void): () => void;
     /** Called with a track's volume and mute switch after every change to them. */
     onChannel(callback: (track: number, channel: Channel) => void): () => void;
     /** Called with how loud each track is playing, then the master (whole dB, -60 = silence), while it changes. */

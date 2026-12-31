@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 
-import type { Channel, Clip, ExportEvent, ExportOptions, LoadedSample, Pattern, SamplerParams, Transport } from "../shared/sample";
+import type { Channel, Clip, ExportEvent, ExportOptions, LoadedSample, Pattern, PlayOrder, SamplerParams, Transport } from "../shared/sample";
 
 // Only what the renderer needs, nothing more.
 contextBridge.exposeInMainWorld("dawdaw", {
@@ -26,6 +26,16 @@ contextBridge.exposeInMainWorld("dawdaw", {
       const listener = (_event: IpcRendererEvent, track: number, slot: number, clip: Clip | null) => callback(track, slot, clip);
       ipcRenderer.on("engine:clip", listener);
       return () => ipcRenderer.removeListener("engine:clip", listener);
+    },
+    onStepNow: (callback: (track: number, now: { slot: number; step: number } | null) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, track: number, now: { slot: number; step: number } | null) => callback(track, now);
+      ipcRenderer.on("engine:stepnow", listener);
+      return () => ipcRenderer.removeListener("engine:stepnow", listener);
+    },
+    onOrder: (callback: (track: number, order: PlayOrder) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, track: number, order: PlayOrder) => callback(track, order);
+      ipcRenderer.on("engine:order", listener);
+      return () => ipcRenderer.removeListener("engine:order", listener);
     },
     onChannel: (callback: (track: number, channel: Channel) => void): (() => void) => {
       const listener = (_event: IpcRendererEvent, track: number, channel: Channel) => callback(track, channel);
