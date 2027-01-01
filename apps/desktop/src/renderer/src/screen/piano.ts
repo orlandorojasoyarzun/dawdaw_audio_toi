@@ -146,7 +146,7 @@ export function drawPiano(fb: Framebuffer, view: PianoView): void {
   }
 
   const clock = `${view.playing ? (view.recording ? "RECORDING" : "PLAYING") : "STOPPED"}  ${view.bar}.${view.beat}`;
-  fb.text(col(BOX.x + BOX.w) - clock.length - 2, row(KEYS_Y + WHITE_H + 12), clock, view.recording && view.playing ? INK : SHADOW);
+  fb.text(col(BOX.x + BOX.w) - clock.length - 2, row(BOX.y + BOX.h - CELL_H - 8), clock, view.recording && view.playing ? INK : SHADOW);
   fb.text(col(BOX.x) + 2, row(BOX.y + BOX.h - 2 * CELL_H - 8), "UP/DOWN: OCTAVE   R: REC ON/OFF   TAB: LOOP/ADVANCE", SHADOW);
   fb.text(col(BOX.x) + 2, row(BOX.y + BOX.h - CELL_H - 8), "SPACE: PLAY/STOP   P OR ESC: CLOSE", SHADOW);
 }

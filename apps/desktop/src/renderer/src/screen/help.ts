@@ -153,14 +153,6 @@ function exportColumns(mod: string): readonly (readonly Section[])[] {
           ["ESC", "CLOSE / CANCEL"],
         ],
       ],
-      [
-        "WHILE IT RUNS",
-        [
-          ["", "THE SONG IS RENDERED"],
-          ["", "FASTER THAN REAL TIME"],
-          ["", "NO SOUND, NO PLAYING"],
-        ],
-      ],
     ],
     [
       [

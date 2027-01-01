@@ -490,7 +490,7 @@ function readout(view: EditorView): string {
     case "decibels":
       return `${tab.label} = ${value > 0 ? "+" : ""}${value.toFixed(1)} DB`;
     case "beats":
-      return value > 0 ? `${tab.label} = ${value} = ${barsText(value)}   SPEED FOLLOWS THE TEMPO` : `${tab.label} = OFF   OWN SPEED`;
+      return value > 0 ? `${tab.label} = ${value} = ${barsText(value)}   SYNCED TO TEMPO` : `${tab.label} = OFF   OWN SPEED`;
     case "switch":
       return `${tab.label} = ${value ? "ON" : "OFF"}`;
     case "envelope":
