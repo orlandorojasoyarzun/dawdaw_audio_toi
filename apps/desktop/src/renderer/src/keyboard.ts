@@ -69,6 +69,8 @@ export interface EditorControls {
   exportOpen(): boolean;
   /** A key of the export dialog: rows with up/down, values with left/right (`big` is Shift), Enter exports, Esc closes it (or cancels the export that runs). */
   exportKey(key: "up" | "down" | "left" | "right" | "enter" | "escape", big: boolean): void;
+  /** Cmd/Ctrl+Z takes back the last edit to the song, +Shift+Z brings it back. */
+  undo(way: "undo" | "redo"): void;
   /** Cmd/Ctrl+S, +Shift+S and +O. */
   project(action: "save" | "saveAs" | "open" | "new"): void;
 }
@@ -101,6 +103,11 @@ export function installKeyboard(engine: Engine, editor: EditorControls): () => v
       if (event.code === "KeyD") {
         event.preventDefault();
         editor.duplicateClip();
+        return;
+      }
+      if (event.code === "KeyZ") {
+        event.preventDefault();
+        editor.undo(event.shiftKey ? "redo" : "undo");
         return;
       }
       const action = event.code === "KeyS" ? (event.shiftKey ? "saveAs" : "save") : event.code === "KeyO" && !event.shiftKey ? "open" : event.code === "KeyN" && !event.shiftKey ? "new" : null;

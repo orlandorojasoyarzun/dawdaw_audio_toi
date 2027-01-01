@@ -779,6 +779,10 @@ export function App() {
         redraw();
       },
       project: (action) => void engine.runProject(action),
+      undo(way) {
+        if (pianoOpen || helpOpen || exportOpen) return;
+        void (way === "undo" ? engine.undo() : engine.redo()).then((done) => notify(done ? (way === "undo" ? "UNDO" : "REDO") : way === "undo" ? "NOTHING TO UNDO" : "NOTHING TO REDO"));
+      },
     });
 
     const stopMouse = installMouse(canvas, {

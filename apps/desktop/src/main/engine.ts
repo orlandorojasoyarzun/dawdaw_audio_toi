@@ -4,6 +4,7 @@ import { basename } from "node:path";
 import { createInterface } from "node:readline";
 
 import { MAX_CLIPS, MAX_SLICES, PATTERN_STEPS, PLAY_ORDERS, TRACK_COUNT, type Channel, type Clip, type ExportEvent, type ExportOptions, type LoadedSample, type Pattern, type PlayOrder, type SamplerParams, type Transport } from "../shared/sample";
+import { commandsBetween, History, type SongState } from "./history";
 import { DEFAULT_PARAMS, emptyPattern, type Project } from "./project";
 
 // The values of a "params" line from the engine, in the order it sends them after the track number.
@@ -20,6 +21,9 @@ const PARAMS_LINE = [
 // Everything about one track starts with "track <0-7>"; a bare "noteOff" releases every track.
 const ALLOWED_COMMAND =
   /^(track [0-7] (noteOn \d{1,3}( \d{1,3})?|noteOff( \d{1,3})?|set (start|end|loopStart|loopEnd|tune|gain|beats|attack|decay|sustain|release|resonance|filterAmount|filterAttack|filterDecay|filterSustain|filterRelease|lfoAmount|lfoRate|lfoPhase) -?\d{1,3}(\.\d{1,4})?|set cutoff \d{2,5}(\.\d)?|set filter [0-3]|set lfoDest [0-3]|set lfoShape [0-5]|set lfoSync [01]|set lfoDivision [0-7]|set loop [01]|set slice [01]|slices (add \d(\.\d{1,4})?|move (\d|[12]\d|3[01]) \d(\.\d{1,4})?|delete (\d|[12]\d|3[01])|clear|grid (4|8|16)|detect (0|1|0\.\d{1,2}))|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?( tie)?)|clear|length ([1-9]|1[0-6])|clip (\d|[12]\d|3[01]) (new \d{1,2} \d{1,2}|move \d{1,2}|size \d{1,2}|duplicate|delete|step (\d|1[0-5]) (off|\d{1,3}( \d{1,3})?( tie)?)|clear|length ([1-9]|1[0-6])|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|volume -?\d{1,2}(\.\d)?|mute (on|off)|order (forward|backward|random)|solo (on|off)|random \d{1,3} (chromatic|major|minor|pentatonic|blues) \d{1,3} \d{1,3} \d{1,2})|noteOff|buffer \d{2,4}|tempo \d{2,3}(\.\d)?|transport (play|stop)|metronome (on|off)|record (on|off|follow [0-7])|master volume -?\d{1,2}(\.\d)?)$/;
+
+// How long the song must be still before an edit counts as done, and how long an undo is given to show in the copy.
+const SETTLE_MS = 400;
 
 /** What the engine reports on its own, without being asked. */
 export interface EngineHandlers {
@@ -76,6 +80,11 @@ export class EngineProcess {
   private exportStarting = false; // the "export" command is written but "ok export" has not come back
   private tempo = 120;
   private metronome = false;
+
+  // Undo: the composed part of the song is kept after each burst of edits. `quietUntil` holds the commits back while an undo settles.
+  private readonly history = new History(100);
+  private settleTimer: NodeJS.Timeout | null = null;
+  private quietUntil = 0;
 
   constructor(binaryPath: string, handlers: EngineHandlers) {
     this.binaryPath = binaryPath;
@@ -263,6 +272,69 @@ export class EngineProcess {
     return missing;
   }
 
+  /** Forgets the undo history: for a project that was just opened or started. */
+  resetHistory(): void {
+    this.history.reset();
+    this.quietUntil = Date.now() + SETTLE_MS; // the project is still being written to the engine
+    this.schedule();
+  }
+
+  /** Takes the song back to how it was before the last edit. False when there is nothing to undo. */
+  undo(): boolean {
+    return this.travel("undo");
+  }
+
+  /** Brings back what undo took away. False when there is nothing to redo. */
+  redo(): boolean {
+    return this.travel("redo");
+  }
+
+  private travel(way: "undo" | "redo"): boolean {
+    if (!this.ready) return false;
+    this.flush();
+    const move = way === "undo" ? this.history.undo() : this.history.redo();
+    if (!move) return false;
+    // The difference is taken between the two kept states, not with the copy, which lags behind while earlier changes are still coming in.
+    for (const command of commandsBetween(move.from, move.to)) this.write(command);
+    this.quietUntil = Date.now() + SETTLE_MS;
+    this.schedule();
+    return true;
+  }
+
+  /** The composed part of the song, as the engine last reported it. */
+  private current(): SongState {
+    return structuredClone({
+      tempo: this.tempo,
+      tracks: Array.from({ length: TRACK_COUNT }, (_, i) => ({
+        pattern: this.patternsOf[i]!,
+        clips: this.clipsOf[i]!,
+        order: this.orderOf[i]!,
+        slice: this.paramsOf[i]!.slice,
+        slices: this.paramsOf[i]!.slices,
+      })),
+    });
+  }
+
+  /** Called just before the engine's report of a change is taken in: the first one keeps how the song was, the rest wait for a pause. */
+  private touch(): void {
+    if (this.history.empty && Date.now() >= this.quietUntil) this.history.commit(this.current());
+    this.schedule();
+  }
+
+  private schedule(): void {
+    if (this.settleTimer) clearTimeout(this.settleTimer);
+    this.settleTimer = setTimeout(() => this.flush(), Math.max(SETTLE_MS, this.quietUntil - Date.now()));
+    this.settleTimer.unref();
+  }
+
+  /** Keeps the song as it is now as a step of the history, unless an undo is still settling. */
+  private flush(): void {
+    if (this.settleTimer) clearTimeout(this.settleTimer);
+    this.settleTimer = null;
+    if (Date.now() < this.quietUntil) return;
+    this.history.commit(this.current());
+  }
+
   stop(): void {
     const child = this.child;
     if (!child) return;
@@ -320,6 +392,7 @@ export class EngineProcess {
       // "transport <playing 0|1> <bpm> <bar> <beat> <metronome 0|1> <step>"
       const match = /^transport ([01]) (\S+) (\d+) (\d+) ([01]) (\d+)$/.exec(line);
       if (match && Number.isFinite(Number(match[2]))) {
+        if (Number(match[2]) !== this.tempo) this.touch();
         this.tempo = Number(match[2]);
         this.metronome = match[5] === "1";
         this.handlers.onTransport({
@@ -339,6 +412,7 @@ export class EngineProcess {
       const [, track, slot, start, bars, length, ...tokens] = line.split(" ");
       if (!isTrack(Number(track)) || !Number.isInteger(Number(slot)) || Number(slot) < 0 || Number(slot) >= MAX_CLIPS) return true;
       if (start === "gone") {
+        this.touch();
         this.clipsOf[Number(track)]![Number(slot)] = null;
         this.handlers.onClip(Number(track), Number(slot), null);
         return true;
@@ -346,6 +420,7 @@ export class EngineProcess {
       const pattern = parseEntries(tokens);
       if (Number(length) === pattern.length && pattern.length >= 1 && pattern.length <= PATTERN_STEPS && Number.isInteger(Number(start)) && Number.isInteger(Number(bars))) {
         const clip: Clip = { slot: Number(slot), start: Number(start), bars: Number(bars), pattern };
+        this.touch();
         this.clipsOf[Number(track)]![Number(slot)] = clip;
         this.handlers.onClip(Number(track), Number(slot), clip);
       }
@@ -357,6 +432,7 @@ export class EngineProcess {
       const [, track, length, ...tokens] = line.split(" ");
       const pattern = parseEntries(tokens);
       if (isTrack(Number(track)) && Number(length) === pattern.length && pattern.length >= 1 && pattern.length <= PATTERN_STEPS) {
+        this.touch();
         this.patternsOf[Number(track)] = pattern;
         this.handlers.onPattern(Number(track), pattern);
       }
@@ -426,6 +502,7 @@ export class EngineProcess {
       const [track, on, count] = parts;
       const points = parts.slice(3);
       if (isTrack(track!) && (on === 0 || on === 1) && Number.isInteger(count) && count === points.length && count! <= MAX_SLICES && points.every((p) => Number.isFinite(p) && p >= 0 && p <= 1)) {
+        this.touch();
         const params: SamplerParams = { ...this.paramsOf[track!]!, slice: on === 1, slices: points };
         this.paramsOf[track!] = params;
         this.handlers.onParams(track!, params);
@@ -448,6 +525,7 @@ export class EngineProcess {
       const [, track, name] = line.split(" ");
       const order = PLAY_ORDERS.find((known) => known === name);
       if (isTrack(Number(track)) && order) {
+        this.touch();
         this.orderOf[Number(track)] = order;
         this.handlers.onOrder(Number(track), order);
       }

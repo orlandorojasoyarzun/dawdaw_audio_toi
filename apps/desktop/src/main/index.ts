@@ -129,6 +129,7 @@ void app.whenReady().then(() => {
       return;
     }
     const missing = engine.restore(project);
+    engine.resetHistory();
     setProjectFile(path);
     notice(missing.length === 0 ? `LOADED ${basename(path)}`.toUpperCase() : `MISSING ${missing.length} SAMPLE: ${missing[0]}`.toUpperCase());
   };
@@ -146,6 +147,7 @@ void app.whenReady().then(() => {
     const result = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
     if (result.response !== 0) return;
     engine.restore(emptyProject());
+    engine.resetHistory();
     setProjectFile(null);
     notice("NEW PROJECT");
   };
@@ -160,6 +162,8 @@ void app.whenReady().then(() => {
   // Export. The save dialog opens here, so the path the engine writes to is always one the user picked.
   let exportDir = app.getPath("music");
   ipcMain.handle("export:formats", () => engine.formats());
+  ipcMain.handle("history:undo", () => engine.undo());
+  ipcMain.handle("history:redo", () => engine.redo());
   ipcMain.on("export:cancel", () => engine.cancelExport());
   ipcMain.handle("export:run", async (event, options: unknown) => {
     if (engine.isExporting() || !validExport(options as ExportOptions, engine.formats())) return false;

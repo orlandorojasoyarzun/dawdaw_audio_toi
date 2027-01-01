@@ -38,6 +38,8 @@ function keyboardColumns(mod: string): readonly (readonly Section[])[] {
           [`${mod}+N`, "NEW PROJECT"],
           [`${mod}+O`, "OPEN PROJECT"],
           [`${mod}+E`, "EXPORT AUDIO"],
+          [`${mod}+Z`, "UNDO"],
+          [`${mod}+SHIFT+Z`, "REDO"],
         ],
       ],
       [

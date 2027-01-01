@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld("dawdaw", {
     runProject: (action: "save" | "saveAs" | "open" | "new"): Promise<void> => ipcRenderer.invoke("project:run", action),
     exportFormats: (): Promise<string[]> => ipcRenderer.invoke("export:formats"),
     runExport: (options: ExportOptions): Promise<boolean> => ipcRenderer.invoke("export:run", options),
+    undo: (): Promise<boolean> => ipcRenderer.invoke("history:undo"),
+    redo: (): Promise<boolean> => ipcRenderer.invoke("history:redo"),
     cancelExport: (): void => ipcRenderer.send("export:cancel"),
     onExport: (callback: (event: ExportEvent) => void): (() => void) => {
       const listener = (_event: IpcRendererEvent, event: ExportEvent) => callback(event);

@@ -14,6 +14,10 @@ export interface DawdawApi {
     exportFormats(): Promise<string[]>;
     /** Opens a save dialog (in the main process) and, if a file is picked, starts the export. Resolves to false when it was cancelled or refused. */
     runExport(options: ExportOptions): Promise<boolean>;
+    /** Takes back the last edit to the steps, clips, slices, play order or tempo; false when there is nothing to take back. */
+    undo(): Promise<boolean>;
+    /** Brings back what undo took away; false when there is nothing to bring back. */
+    redo(): Promise<boolean>;
     /** Stops the export that runs; "cancelled" arrives through onExport. */
     cancelExport(): void;
     /** Called with the progress of an export, and then with how it ended. */
